@@ -25,14 +25,12 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
 
-    // Health check
     if (path === '/health') {
       return new Response(JSON.stringify({ ok: true }), {
         headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
       });
     }
 
-    // Create a new room
     if (path === '/api/rooms/create' && request.method === 'POST') {
       try {
         const body = (await request.json()) as {
@@ -67,7 +65,7 @@ export default {
           status: res.status,
           headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
         });
-      } catch (err) {
+      } catch {
         return new Response(JSON.stringify({ error: 'Errore nella creazione.' }), {
           status: 500,
           headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
@@ -75,7 +73,6 @@ export default {
       }
     }
 
-    // Check if room exists
     if (path.startsWith('/api/rooms/') && path.endsWith('/exists')) {
       const parts = path.split('/');
       const rawName = decodeURIComponent(parts[3] || '');
@@ -89,7 +86,6 @@ export default {
       });
     }
 
-    // Recover master token with PIN
     if (path.startsWith('/api/rooms/') && path.endsWith('/recover-master') && request.method === 'POST') {
       const parts = path.split('/');
       const rawName = decodeURIComponent(parts[3] || '');
@@ -108,7 +104,6 @@ export default {
       });
     }
 
-    // WebSocket for GameRoom: /ws/room/:roomName
     if (path.startsWith('/ws/room/')) {
       const rawName = decodeURIComponent(path.replace('/ws/room/', ''));
       const roomId = normalizeRoomId(rawName);
@@ -116,14 +111,12 @@ export default {
       return stub.fetch(request);
     }
 
-    // WebSocket for TV QR Pairing: /ws/tv/:sessionId
     if (path.startsWith('/ws/tv/')) {
       const sessionId = decodeURIComponent(path.replace('/ws/tv/', ''));
       const stub = env.GAME_ROOMS.get(env.GAME_ROOMS.idFromName(`__tv__${sessionId}`));
       return stub.fetch(request);
     }
 
-    // Pair TV via HTTP POST: /api/tv/:sessionId/pair
     if (path.startsWith('/api/tv/') && path.endsWith('/pair') && request.method === 'POST') {
       const parts = path.split('/');
       const sessionId = decodeURIComponent(parts[3] || '');

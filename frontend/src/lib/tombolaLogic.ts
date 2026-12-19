@@ -49,12 +49,9 @@ export function getLockedStatus(cardId: string, state: GameState): {
 } {
   const lockedRows = new Set<number>();
   let cardLocked = false;
-
-  // Dalla Tombola tutte le schede tornano in gioco
   if (state.currentPrize === 'TOMBOLA') {
     return { cardLocked: false, lockedRows };
   }
-
   for (const w of state.winners) {
     if (w.prize === 'TOMBOLA') continue;
     for (const item of w.winners) {
@@ -67,7 +64,6 @@ export function getLockedStatus(cardId: string, state: GameState): {
       }
     }
   }
-
   return { cardLocked, lockedRows };
 }
 
@@ -76,9 +72,6 @@ export interface EligibleWin {
   rowIndex: number | null;
 }
 
-/**
- * Controlla se la schedina ha diritto a "urlare" il premio corrente (non ancora assegnato).
- */
 export function checkEligibleWin(card: PlayerCard, state: GameState): EligibleWin | null {
   const target = state.currentPrize;
   if (state.awardedPrizes.includes(target)) return null;
@@ -109,6 +102,22 @@ export function checkEligibleWin(card: PlayerCard, state: GameState): EligibleWi
       return { prize: target, rowIndex: r };
     }
   }
-
   return null;
+}
+
+export function getCardProgress(card: PlayerCard, state: GameState): { maxRowHits: number; totalHits: number } {
+  const drawnSet = new Set(state.drawnNumbers);
+  let maxRowHits = 0;
+  let totalHits = 0;
+  for (const row of card.grid) {
+    let rHits = 0;
+    for (const n of row) {
+      if (n !== null && drawnSet.has(n)) {
+        rHits++;
+        totalHits++;
+      }
+    }
+    if (rHits > maxRowHits) maxRowHits = rHits;
+  }
+  return { maxRowHits, totalHits };
 }

@@ -1,28 +1,51 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, Plus, QrCode, RotateCcw, Trash2, Trophy, Undo2, Users } from 'lucide-react';
+import {
+  Bell,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Grid3X3,
+  Hash,
+  Home,
+  KeyRound,
+  Menu,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Trash2,
+  Trophy,
+  Tv,
+  Undo2,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
 import { Board } from './components/Board';
 import { CardEditor } from './components/CardEditor';
+import { Drawer } from './components/Drawer';
+import { NumberKeypad } from './components/NumberKeypad';
 import { ThemeSwitcher } from './components/ThemeSwitcher';
 import { TvPairing } from './components/TvPairing';
 import { useGameSocket } from './hooks/useGameSocket';
 import { useWakeLock } from './hooks/useWakeLock';
-import { API_URL, getOrCreateClientId, isDesktopOrTv } from './lib/config';
-import { checkEligibleWin, getLockedStatus, PRIZE_ORDER } from './lib/tombolaLogic';
+import { API_URL, getOrCreateClientId } from './lib/config';
+import { checkEligibleWin, getCardProgress, getLockedStatus, PRIZE_ORDER } from './lib/tombolaLogic';
 import type { ColorMode, LockMode, PlayerCard, PlayerProfile, PrizeType, ThemeId } from './types';
 
-type Role = 'home' | 'master' | 'player' | 'tv';
+type Screen = 'home' | 'master-new' | 'master-recover' | 'player-join' | 'master' | 'player' | 'tv';
 
-const PLAYERS_KEY = 'tombola_players_v1';
-const THEME_KEY = 'tombola_theme_v1';
-const MODE_KEY = 'tombola_mode_v1';
+const PLAYERS_KEY = 'tombola_players_v2';
+const THEME_KEY = 'tombola_theme_v2';
+const MODE_KEY = 'tombola_mode_v2';
 
 export default function App() {
-  const [role, setRole] = useState<Role>(() => (isDesktopOrTv() ? 'tv' : 'home'));
+  const [screen, setScreen] = useState<Screen>('home');
   const [roomName, setRoomName] = useState<string | null>(() => localStorage.getItem('tombola_last_room'));
   const [masterToken, setMasterToken] = useState<string | null>(() => localStorage.getItem('tombola_master_token'));
   const [clientId] = useState(getOrCreateClientId);
 
-  // Local player theme
+  // Temi locali
   const [playerTheme, setPlayerTheme] = useState<ThemeId>(
     () => (localStorage.getItem(THEME_KEY) as ThemeId) || 'nonna'
   );
@@ -30,17 +53,21 @@ export default function App() {
     () => (localStorage.getItem(MODE_KEY) as ColorMode) || 'light'
   );
 
+  // Menu & Modal states
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [showBoardModal, setShowBoardModal] = useState(false);
+  const [showRectifyModal, setShowRectifyModal] = useState(false);
+  const [masterInputMode, setMasterInputMode] = useState<'keypad' | 'board'>('keypad');
+
   // Forms
-  const [joinInput, setJoinInput] = useState('');
-  const [createInput, setCreateInput] = useState('');
-  const [pinInput, setPinInput] = useState('');
-  const [lockModeInput, setLockModeInput] = useState<LockMode>('RIGHE');
-  const [homeError, setHomeError] = useState<string | null>(null);
-  const [manualNumber, setManualNumber] = useState('');
+  const [formRoom, setFormRoom] = useState('');
+  const [formPin, setFormPin] = useState('');
+  const [formLockMode, setFormLockMode] = useState<LockMode>('RIGHE');
+  const [formError, setFormError] = useState<string | null>(null);
   const [rectifyOld, setRectifyOld] = useState('');
   const [rectifyNew, setRectifyNew] = useState('');
 
-  // Multi-profile player cards
+  // Multi-profilo giocatori + Accordion cartelle
   const [players, setPlayers] = useState<PlayerProfile[]>(() => {
     try {
       return JSON.parse(localStorage.getItem(PLAYERS_KEY) || '[]');
@@ -49,14 +76,17 @@ export default function App() {
     }
   });
   const [newPlayerName, setNewPlayerName] = useState('');
+  const [showAddPlayerInput, setShowAddPlayerInput] = useState(false);
+  const [editingPlayerId, setEditingPlayerId] = useState<string | null>(null);
+  const [editingPlayerName, setEditingPlayerName] = useState('');
   const [addingCardFor, setAddingCardFor] = useState<string | null>(null);
+  const [openCardId, setOpenCardId] = useState<string | null>(null);
   const [selectedClaims, setSelectedClaims] = useState<string[]>([]);
-  const [tvMessage, setTvMessage] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
 
   const { state, connected, send } = useGameSocket(roomName);
-  const wakeLockActive = useWakeLock(Boolean(roomName || role === 'tv'));
+  const wakeLockActive = useWakeLock(Boolean(roomName || screen === 'tv'));
 
-  // Persist profiles and theme
   useEffect(() => {
     localStorage.setItem(PLAYERS_KEY, JSON.stringify(players));
   }, [players]);
@@ -66,16 +96,15 @@ export default function App() {
     localStorage.setItem(MODE_KEY, playerColorMode);
   }, [playerTheme, playerColorMode]);
 
-  // Apply active theme: TV uses Master's boardTheme; Player/Master use their own
-  const activeTheme = role === 'tv' && state ? state.boardTheme : playerTheme;
-  const activeColorMode = role === 'tv' && state ? state.boardColorMode : playerColorMode;
+  const activeTheme = screen === 'tv' && state ? state.boardTheme : playerTheme;
+  const activeColorMode = screen === 'tv' && state ? state.boardColorMode : playerColorMode;
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', activeTheme);
     document.documentElement.setAttribute('data-mode', activeColorMode);
   }, [activeTheme, activeColorMode]);
 
-  // Handle ?pairTv=... URL scanned from mobile
+  // Gestione scansione QR dalla TV (?pairTv=...)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const pairSession = params.get('pairTv');
@@ -86,19 +115,25 @@ export default function App() {
         body: JSON.stringify({ roomName }),
       })
         .then(() => {
-          setTvMessage('TV associata con successo alla partita!');
+          setToast('TV associata alla partita!');
           window.history.replaceState({}, '', '/');
-          setTimeout(() => setTvMessage(null), 4000);
+          setTimeout(() => setToast(null), 3500);
         })
         .catch(() => {});
     }
   }, [roomName]);
 
+  const showToast = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(null), 3000);
+  };
+
+  // --- API HANDLERS ---
   const handleCreateRoom = async () => {
-    setHomeError(null);
-    const name = createInput.trim();
+    setFormError(null);
+    const name = formRoom.trim();
     if (name.length < 2) {
-      setHomeError('Inserisci un nome di almeno 2 caratteri.');
+      setFormError('Inserisci un nome di almeno 2 caratteri.');
       return;
     }
     try {
@@ -107,66 +142,99 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name,
-          pin: pinInput.trim(),
-          lockMode: lockModeInput,
+          pin: formPin.trim(),
+          lockMode: formLockMode,
           boardTheme: playerTheme,
           boardColorMode: playerColorMode,
         }),
       });
       const data = await res.json();
       if (!res.ok) {
-        setHomeError(data.error || 'Impossibile creare la partita.');
+        setFormError(data.error || 'Impossibile creare la partita.');
         return;
       }
       localStorage.setItem('tombola_last_room', name);
       localStorage.setItem('tombola_master_token', data.masterToken);
       setRoomName(name);
       setMasterToken(data.masterToken);
-      setRole('master');
+      setScreen('master');
     } catch {
-      setHomeError('Errore di rete verso il server.');
-    }
-  };
-
-  const handleJoinRoom = async () => {
-    setHomeError(null);
-    const name = joinInput.trim();
-    if (!name) return;
-    try {
-      const res = await fetch(`${API_URL}/api/rooms/${encodeURIComponent(name)}/exists`);
-      const data = await res.json();
-      if (!data.exists) {
-        setHomeError('Nessuna partita attiva con questo nome.');
-        return;
-      }
-      localStorage.setItem('tombola_last_room', data.roomName || name);
-      setRoomName(data.roomName || name);
-      setRole('player');
-    } catch {
-      setHomeError('Errore di connessione.');
+      setFormError('Errore di rete verso il server.');
     }
   };
 
   const handleRecoverMaster = async () => {
-    if (!roomName || !pinInput.trim()) return;
-    const res = await fetch(`${API_URL}/api/rooms/${encodeURIComponent(roomName)}/recover-master`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pin: pinInput.trim() }),
-    });
-    const data = await res.json();
-    if (res.ok && data.masterToken) {
+    setFormError(null);
+    const name = formRoom.trim();
+    const pin = formPin.trim();
+    if (!name || !pin) {
+      setFormError('Inserisci sia il nome della partita che il PIN.');
+      return;
+    }
+    try {
+      const res = await fetch(`${API_URL}/api/rooms/${encodeURIComponent(name)}/recover-master`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.masterToken) {
+        setFormError(data.error || 'PIN errato o partita non trovata.');
+        return;
+      }
+      localStorage.setItem('tombola_last_room', name);
       localStorage.setItem('tombola_master_token', data.masterToken);
+      setRoomName(name);
       setMasterToken(data.masterToken);
-      setRole('master');
+      setScreen('master');
+    } catch {
+      setFormError('Errore di connessione.');
     }
   };
 
+  const handleJoinRoom = async () => {
+    setFormError(null);
+    const name = formRoom.trim();
+    if (!name) {
+      setFormError('Inserisci il nome della partita.');
+      return;
+    }
+    try {
+      const res = await fetch(`${API_URL}/api/rooms/${encodeURIComponent(name)}/exists`);
+      const data = await res.json();
+      if (!data.exists) {
+        setFormError('Nessuna partita attiva con questo nome.');
+        return;
+      }
+      localStorage.setItem('tombola_last_room', data.roomName || name);
+      setRoomName(data.roomName || name);
+      setScreen('player');
+    } catch {
+      setFormError('Errore di connessione.');
+    }
+  };
+
+  // --- PLAYER MANAGEMENT ---
   const addPlayer = () => {
     const name = newPlayerName.trim();
     if (!name) return;
     setPlayers((prev) => [...prev, { id: crypto.randomUUID(), name, cards: [] }]);
     setNewPlayerName('');
+    setShowAddPlayerInput(false);
+  };
+
+  const savePlayerRename = (id: string) => {
+    const name = editingPlayerName.trim();
+    if (name) {
+      setPlayers((prev) => prev.map((p) => (p.id === id ? { ...p, name } : p)));
+    }
+    setEditingPlayerId(null);
+  };
+
+  const deletePlayer = (id: string, name: string) => {
+    if (confirm(`Vuoi eliminare "${name}" e tutte le sue cartelle?`)) {
+      setPlayers((prev) => prev.filter((p) => p.id !== id));
+    }
   };
 
   const addCardToPlayer = (playerId: string, card: PlayerCard) => {
@@ -174,6 +242,7 @@ export default function App() {
       prev.map((p) => (p.id === playerId ? { ...p, cards: [...p.cards, card] } : p))
     );
     setAddingCardFor(null);
+    setOpenCardId(card.id);
   };
 
   const removeCard = (playerId: string, cardId: string) => {
@@ -182,14 +251,162 @@ export default function App() {
     );
   };
 
+  const stepPrize = (delta: number) => {
+    if (!state || !masterToken) return;
+    const idx = PRIZE_ORDER.indexOf(state.currentPrize);
+    const nextIdx = Math.max(0, Math.min(PRIZE_ORDER.length - 1, idx + delta));
+    send({ type: 'SET_PRIZE', prize: PRIZE_ORDER[nextIdx], masterToken });
+  };
+
   const lastThree = state ? state.drawnNumbers.slice(-3).reverse() : [];
   const lastWinner = state && state.winners.length > 0 ? state.winners[state.winners.length - 1] : null;
 
-  // --- VIEW: TV / DESKTOP ---
-  if (role === 'tv') {
+  // ==================== 1. HOME (4 PULSANTI) ====================
+  if (screen === 'home') {
+    return (
+      <div className="mx-auto flex min-h-full max-w-md flex-col justify-center gap-5 p-6">
+        <div className="text-center space-y-1">
+          <h1 className="t-display text-4xl font-bold">Tombola Online</h1>
+          <p className="text-sm opacity-75">Scegli il tuo ruolo per iniziare</p>
+        </div>
+
+        <div className="grid gap-3">
+          <button
+            onClick={() => { setFormError(null); setScreen('master-new'); }}
+            className="t-card flex items-center gap-4 p-4 text-left transition-transform active:scale-[0.98]"
+          >
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl" style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}>
+              <Plus size={24} />
+            </div>
+            <div>
+              <div className="t-display text-lg font-bold">Sono il Master</div>
+              <div className="text-xs opacity-70">Inizia una nuova partita</div>
+            </div>
+          </button>
+
+          <button
+            onClick={() => { setFormError(null); setScreen('master-recover'); }}
+            className="t-card flex items-center gap-4 p-4 text-left transition-transform active:scale-[0.98]"
+          >
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl" style={{ backgroundColor: 'var(--surface-alt)', color: 'var(--text)' }}>
+              <KeyRound size={22} />
+            </div>
+            <div>
+              <div className="t-display text-lg font-bold">Ripristina Master</div>
+              <div className="text-xs opacity-70">Rientra in una partita con PIN</div>
+            </div>
+          </button>
+
+          <button
+            onClick={() => { setFormError(null); setScreen('player-join'); }}
+            className="t-card flex items-center gap-4 p-4 text-left transition-transform active:scale-[0.98]"
+          >
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl" style={{ backgroundColor: 'var(--highlight)', color: 'var(--highlight-text)' }}>
+              <Users size={22} />
+            </div>
+            <div>
+              <div className="t-display text-lg font-bold">Sono un Giocatore</div>
+              <div className="text-xs opacity-70">Partecipa con le tue cartelle</div>
+            </div>
+          </button>
+
+          <button
+            onClick={() => setScreen('tv')}
+            className="t-card flex items-center gap-4 p-4 text-left transition-transform active:scale-[0.98]"
+          >
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl" style={{ backgroundColor: 'var(--surface-alt)', color: 'var(--text)' }}>
+              <Tv size={22} />
+            </div>
+            <div>
+              <div className="t-display text-lg font-bold">Sono una TV</div>
+              <div className="text-xs opacity-70">Mostra il tabellone a tutto schermo</div>
+            </div>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // ==================== 2. SOTTO-SCHERMATE DI INGRESSO ====================
+  if (screen === 'master-new' || screen === 'master-recover' || screen === 'player-join') {
+    const isNew = screen === 'master-new';
+    const isRecover = screen === 'master-recover';
+    return (
+      <div className="mx-auto flex min-h-full max-w-md flex-col justify-center gap-5 p-6">
+        <button onClick={() => setScreen('home')} className="t-btn-secondary self-start px-3 py-1.5 text-xs">
+          ← Indietro
+        </button>
+
+        <div className="t-card space-y-4 p-6">
+          <h2 className="t-display text-2xl font-bold">
+            {isNew ? 'Nuova partita' : isRecover ? 'Ripristina Master' : 'Entra come Giocatore'}
+          </h2>
+
+          <div className="space-y-3">
+            <input
+              type="text"
+              value={formRoom}
+              onChange={(e) => setFormRoom(e.target.value)}
+              placeholder="Nome della partita (es. Natale2026)"
+              className="w-full rounded border px-3 py-2.5 text-sm"
+              style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface-alt)', color: 'var(--text)' }}
+            />
+
+            {(isNew || isRecover) && (
+              <input
+                type="text"
+                inputMode="numeric"
+                value={formPin}
+                onChange={(e) => setFormPin(e.target.value)}
+                placeholder={isNew ? 'PIN di 4 cifre (opzionale, per ripristino)' : 'PIN del Master'}
+                className="w-full rounded border px-3 py-2.5 text-sm"
+                style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface-alt)', color: 'var(--text)' }}
+              />
+            )}
+
+            {isNew && (
+              <div className="space-y-1.5 pt-1 text-xs">
+                <span className="font-bold opacity-75">Dopo una vincita (fino a Cinquina) blocca:</span>
+                <div className="grid grid-cols-2 gap-2">
+                  {(['RIGHE', 'SCHEDA'] as LockMode[]).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setFormLockMode(m)}
+                      className="rounded border py-2 font-bold"
+                      style={{
+                        backgroundColor: formLockMode === m ? 'var(--accent)' : 'transparent',
+                        color: formLockMode === m ? 'var(--accent-text)' : 'var(--text)',
+                        borderColor: 'var(--border)',
+                      }}
+                    >
+                      {m === 'RIGHE' ? 'Solo la riga' : 'Intera scheda'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {formError && <p className="text-xs font-bold" style={{ color: 'var(--accent)' }}>{formError}</p>}
+
+          <button
+            onClick={isNew ? handleCreateRoom : isRecover ? handleRecoverMaster : handleJoinRoom}
+            className="t-btn-primary w-full py-3 text-sm"
+          >
+            {isNew ? 'Crea e inizia' : isRecover ? 'Riprendi controllo' : 'Entra in partita'}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // ==================== 3. TV FULL-SCREEN NO SCROLL ====================
+  if (screen === 'tv') {
     if (!roomName || !state) {
       return (
         <TvPairing
+          onBack={() => setScreen('home')}
           onPaired={(name) => {
             setRoomName(name);
             localStorage.setItem('tombola_last_room', name);
@@ -198,219 +415,369 @@ export default function App() {
       );
     }
     return (
-      <div className="min-h-screen p-6 lg:p-10 space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h1 className="t-display text-4xl font-bold">{state.roomName}</h1>
-            <p className="text-lg opacity-80">
-              In palio: <strong style={{ color: 'var(--accent)' }}>{state.currentPrize}</strong> • Blocco:{' '}
-              {state.currentPrize === 'TOMBOLA' ? 'Tutte le schede in gioco' : state.lockMode}
+      <div className="flex h-screen w-screen overflow-hidden p-3 gap-3">
+        {/* Tabellone principale a tutta altezza */}
+        <div className="t-card flex-1 p-3 h-full overflow-hidden">
+          <Board drawnNumbers={state.drawnNumbers} fullHeight />
+        </div>
+
+        {/* Sidecar destra */}
+        <aside className="t-card flex w-72 shrink-0 flex-col justify-between p-5">
+          <div className="space-y-4">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-widest opacity-60">Partita</p>
+              <h1 className="t-display truncate text-2xl font-bold">{state.roomName}</h1>
+            </div>
+
+            <div className="rounded-xl p-4 text-center" style={{ backgroundColor: 'var(--highlight)', color: 'var(--highlight-text)' }}>
+              <p className="text-[11px] font-bold uppercase tracking-wider opacity-85">In palio</p>
+              <p className="t-display text-3xl font-bold">{state.currentPrize}</p>
+            </div>
+
+            <div className="space-y-2">
+              <p className="text-[11px] font-bold uppercase tracking-widest opacity-60">Ultimi 3 usciti</p>
+              <div className="flex justify-center gap-2">
+                {lastThree.length === 0 && <span className="opacity-40 text-sm">—</span>}
+                {lastThree.map((n, i) => (
+                  <div
+                    key={`${n}-${i}`}
+                    className="t-display flex h-16 w-16 items-center justify-center rounded-full text-3xl font-bold shadow"
+                    style={{
+                      backgroundColor: i === 0 ? 'var(--accent)' : 'var(--surface-alt)',
+                      color: i === 0 ? 'var(--accent-text)' : 'var(--text)',
+                      border: '2px solid var(--border)',
+                    }}
+                  >
+                    {n}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {lastWinner && (
+              <div className="rounded-lg border p-3 text-xs space-y-1" style={{ borderColor: 'var(--highlight)', backgroundColor: 'var(--surface-alt)' }}>
+                <div className="flex items-center gap-1.5 font-bold" style={{ color: 'var(--highlight)' }}>
+                  <Trophy size={14} /> Ultima vincita: {lastWinner.prize}
+                </div>
+                <p className="font-semibold">
+                  {lastWinner.winners.map((w) => `${w.playerName} (${w.cardLabel})`).join(', ')}
+                </p>
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-2 pt-4 border-t" style={{ borderColor: 'var(--border)' }}>
+            <div className="flex items-center justify-between text-[11px] opacity-65">
+              <span>{connected ? '● Live' : '○ Riconnessione'}</span>
+              <span>{wakeLockActive ? 'Always-On' : ''}</span>
+            </div>
+            <button
+              onClick={() => {
+                localStorage.removeItem('tombola_last_room');
+                setRoomName(null);
+              }}
+              className="t-btn-secondary w-full py-2 text-xs"
+            >
+              Cambia partita
+            </button>
+          </div>
+        </aside>
+      </div>
+    );
+  }
+
+  // ==================== 4. MASTER VIEW (VIEWPORT FIT) ====================
+  if (screen === 'master') {
+    return (
+      <div className="mx-auto flex h-screen max-w-lg flex-col overflow-hidden p-3 gap-2.5">
+        {/* Header compatto con Burger Button */}
+        <header className="t-card flex items-center justify-between px-3 py-2 shrink-0">
+          <div className="min-w-0">
+            <h1 className="t-display truncate text-base font-bold">{state?.roomName || roomName}</h1>
+            <p className="text-[10px] opacity-65">
+              {connected ? '● Live' : '○ Offline'} • Estratti: {state?.drawnNumbers.length || 0}/90
             </p>
           </div>
-          <div className="t-card flex items-center gap-4 px-6 py-4">
-            <span className="text-sm font-bold uppercase tracking-wider opacity-75">Ultimi 3 usciti</span>
-            <div className="flex gap-3">
-              {lastThree.length === 0 && <span className="opacity-50">—</span>}
-              {lastThree.map((n, i) => (
-                <div
-                  key={`${n}-${i}`}
-                  className="t-display flex h-16 w-16 items-center justify-center rounded-full text-3xl font-bold"
-                  style={{
-                    backgroundColor: i === 0 ? 'var(--accent)' : 'var(--surface-alt)',
-                    color: i === 0 ? 'var(--accent-text)' : 'var(--text)',
-                    border: '2px solid var(--border)',
-                  }}
-                >
-                  {n}
+          <div className="flex items-center gap-2">
+            {/* Switch Tastierino / Tabellone */}
+            <button
+              onClick={() => setMasterInputMode((m) => (m === 'keypad' ? 'board' : 'keypad'))}
+              className="t-btn-secondary flex items-center gap-1 px-2.5 py-1.5 text-xs"
+            >
+              {masterInputMode === 'keypad' ? <Grid3X3 size={14} /> : <Hash size={14} />}
+              {masterInputMode === 'keypad' ? 'Tabellone' : 'Tastierino'}
+            </button>
+            <button onClick={() => setMenuOpen(true)} className="t-btn-secondary p-2" aria-label="Menu">
+              <Menu size={18} />
+            </button>
+          </div>
+        </header>
+
+        {/* Selettore premio in palio ben evidente con Avanti/Indietro */}
+        {state && masterToken && (
+          <div
+            className="t-card flex items-center justify-between px-2 py-2 shrink-0"
+            style={{ backgroundColor: 'var(--highlight)', color: 'var(--highlight-text)' }}
+          >
+            <button
+              onClick={() => stepPrize(-1)}
+              disabled={state.currentPrize === 'AMBO'}
+              className="rounded p-1.5 hover:bg-black/10 disabled:opacity-30"
+              aria-label="Premio precedente"
+            >
+              <ChevronLeft size={24} />
+            </button>
+            <div className="text-center">
+              <span className="block text-[10px] font-bold uppercase tracking-widest opacity-80">In palio ora</span>
+              <span className="t-display text-2xl font-bold leading-tight">{state.currentPrize}</span>
+            </div>
+            <button
+              onClick={() => stepPrize(1)}
+              disabled={state.currentPrize === 'TOMBOLA'}
+              className="rounded p-1.5 hover:bg-black/10 disabled:opacity-30"
+              aria-label="Premio successivo"
+            >
+              <ChevronRight size={24} />
+            </button>
+          </div>
+        )}
+
+        {/* Alert richieste "Urla!" */}
+        {state && masterToken && state.claims.length > 0 && (
+          <div className="t-card shrink-0 space-y-2 p-2.5" style={{ borderColor: 'var(--accent)' }}>
+            <div className="flex items-center gap-1.5 text-xs font-bold" style={{ color: 'var(--accent)' }}>
+              <Bell size={14} /> {state.claims.length} richieste di vincita!
+            </div>
+            <div className="max-h-24 space-y-1 overflow-y-auto">
+              {state.claims.map((c) => (
+                <div key={c.id} className="flex items-center justify-between rounded border px-2 py-1 text-xs" style={{ borderColor: 'var(--border)' }}>
+                  <label className="flex cursor-pointer items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      checked={selectedClaims.includes(c.id)}
+                      onChange={(e) =>
+                        setSelectedClaims((prev) =>
+                          e.target.checked ? [...prev, c.id] : prev.filter((id) => id !== c.id)
+                        )
+                      }
+                    />
+                    <span><strong>{c.playerName}</strong> ({c.cardLabel}) – {c.prize}</span>
+                  </label>
+                  <button
+                    onClick={() => send({ type: 'REJECT_CLAIM', claimId: c.id, masterToken })}
+                    className="font-bold opacity-60 hover:opacity-100"
+                  >
+                    <X size={14} />
+                  </button>
                 </div>
               ))}
             </div>
-          </div>
-        </div>
-
-        {lastWinner && (
-          <div
-            className="t-card flex items-center justify-center gap-3 px-6 py-3 text-xl font-bold"
-            style={{ backgroundColor: 'var(--highlight)', color: 'var(--highlight-text)' }}
-          >
-            <Trophy size={24} />
-            {lastWinner.prize}: {lastWinner.winners.map((w) => `${w.playerName} (${w.cardLabel})`).join(' • ')}
+            <button
+              disabled={selectedClaims.length === 0}
+              onClick={() => {
+                send({ type: 'APPROVE_CLAIMS', claimIds: selectedClaims, masterToken });
+                setSelectedClaims([]);
+              }}
+              className="t-btn-primary w-full py-1.5 text-xs disabled:opacity-40"
+            >
+              Assegna a selezionati ({selectedClaims.length})
+            </button>
           </div>
         )}
 
-        <div className="t-card p-6">
-          <Board drawnNumbers={state.drawnNumbers} />
-        </div>
+        {/* Area principale: Tastierino o Tabellone */}
+        {state && masterToken && (
+          <div className="flex-1 min-h-0">
+            {masterInputMode === 'keypad' ? (
+              <NumberKeypad
+                drawnNumbers={state.drawnNumbers}
+                onSubmitNumber={(n) => send({ type: 'DRAW_NUMBER', number: n, masterToken })}
+              />
+            ) : (
+              <div className="t-card h-full p-2 overflow-hidden">
+                <Board
+                  drawnNumbers={state.drawnNumbers}
+                  interactive
+                  fullHeight
+                  onToggleNumber={(n) => {
+                    if (state.drawnNumbers.includes(n)) {
+                      send({ type: 'RECTIFY_NUMBER', oldNumber: n, newNumber: 0, masterToken });
+                    } else {
+                      send({ type: 'DRAW_NUMBER', number: n, masterToken });
+                    }
+                  }}
+                />
+              </div>
+            )}
+          </div>
+        )}
 
-        <div className="flex items-center justify-between text-xs opacity-60">
-          <span>{connected ? 'Connesso in tempo reale' : 'Riconnessione...'} {wakeLockActive && '• Schermo attivo'}</span>
+        {/* Sidebar Menu Master */}
+        <Drawer open={menuOpen} onClose={() => setMenuOpen(false)} title="Menu Master">
+          {state && masterToken && (
+            <div className="space-y-2 border-b pb-4" style={{ borderColor: 'var(--border)' }}>
+              <span className="text-xs font-bold uppercase tracking-wider opacity-70">Gestione Numeri</span>
+              <button
+                onClick={() => { send({ type: 'UNDO_LAST', masterToken }); setMenuOpen(false); showToast('Ultimo numero annullato'); }}
+                className="t-btn-secondary flex w-full items-center gap-2 px-3 py-2.5 text-sm"
+              >
+                <Undo2 size={16} /> Annulla ultimo numero
+              </button>
+              <button
+                onClick={() => { setMenuOpen(false); setShowRectifyModal(true); }}
+                className="t-btn-secondary flex w-full items-center gap-2 px-3 py-2.5 text-sm"
+              >
+                <Pencil size={16} /> Rettifica un numero
+              </button>
+              <button
+                onClick={() => {
+                  if (confirm('Vuoi iniziare una nuova manche e azzerare il tabellone?')) {
+                    send({ type: 'RESET_GAME', masterToken });
+                    setMenuOpen(false);
+                  }
+                }}
+                className="t-btn-secondary flex w-full items-center gap-2 px-3 py-2.5 text-sm"
+              >
+                <RotateCcw size={16} /> Nuova manche
+              </button>
+            </div>
+          )}
+
+          {state && masterToken && (
+            <div className="space-y-2 border-b pb-4" style={{ borderColor: 'var(--border)' }}>
+              <span className="text-xs font-bold uppercase tracking-wider opacity-70">Blocco (Ambo → Cinquina)</span>
+              <div className="grid grid-cols-2 gap-2">
+                {(['RIGHE', 'SCHEDA'] as LockMode[]).map((m) => (
+                  <button
+                    key={m}
+                    onClick={() => send({ type: 'SET_LOCK_MODE', lockMode: m, masterToken })}
+                    className="rounded border py-2 text-xs font-bold"
+                    style={{
+                      backgroundColor: state.lockMode === m ? 'var(--accent)' : 'transparent',
+                      color: state.lockMode === m ? 'var(--accent-text)' : 'var(--text)',
+                      borderColor: 'var(--border)',
+                    }}
+                  >
+                    {m === 'RIGHE' ? 'Solo Riga' : 'Intera Scheda'}
+                  </button>
+                ))}
+              </div>
+              <p className="text-[11px] opacity-65">Dalla Tombola tutte le cartelle tornano sempre in gioco.</p>
+            </div>
+          )}
+
+          <div className="border-b pb-4" style={{ borderColor: 'var(--border)' }}>
+            <ThemeSwitcher
+              theme={playerTheme}
+              colorMode={playerColorMode}
+              onChangeTheme={(t) => {
+                setPlayerTheme(t);
+                if (masterToken) send({ type: 'SET_BOARD_THEME', theme: t, colorMode: playerColorMode, masterToken });
+              }}
+              onChangeColorMode={(m) => {
+                setPlayerColorMode(m);
+                if (masterToken) send({ type: 'SET_BOARD_THEME', theme: playerTheme, colorMode: m, masterToken });
+              }}
+            />
+          </div>
+
           <button
-            onClick={() => {
-              localStorage.removeItem('tombola_last_room');
-              setRoomName(null);
-            }}
-            className="underline"
+            onClick={() => { setMenuOpen(false); setScreen('home'); }}
+            className="t-btn-secondary flex w-full items-center gap-2 px-3 py-2.5 text-sm"
           >
-            Cambia partita
+            <Home size={16} /> Torna alla Home
           </button>
-        </div>
-      </div>
-    );
-  }
+        </Drawer>
 
-  // --- VIEW: HOME (MOBILE / TABLET) ---
-  if (role === 'home') {
-    return (
-      <div className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-6 p-5">
-        <div className="flex items-center justify-between">
-          <h1 className="t-display text-3xl font-bold">Tombola Online</h1>
-          <ThemeSwitcher
-            theme={playerTheme}
-            colorMode={playerColorMode}
-            onChangeTheme={setPlayerTheme}
-            onChangeColorMode={setPlayerColorMode}
-          />
-        </div>
-
-        <div className="t-card space-y-3 p-5">
-          <h2 className="t-display text-xl font-bold">Unisciti a una partita</h2>
-          <input
-            type="text"
-            value={joinInput}
-            onChange={(e) => setJoinInput(e.target.value)}
-            placeholder="Nome partita (es. Natale2026)"
-            className="w-full rounded border px-3 py-2 text-sm"
-            style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface-alt)', color: 'var(--text)' }}
-          />
-          <button onClick={handleJoinRoom} className="t-btn-primary w-full py-2.5 text-sm">
-            Entra come Giocatore
-          </button>
-        </div>
-
-        <div className="t-card space-y-3 p-5">
-          <h2 className="t-display text-xl font-bold">Crea nuova partita (Master)</h2>
-          <input
-            type="text"
-            value={createInput}
-            onChange={(e) => setCreateInput(e.target.value)}
-            placeholder="Nome univoco della partita"
-            className="w-full rounded border px-3 py-2 text-sm"
-            style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface-alt)', color: 'var(--text)' }}
-          />
-          <input
-            type="text"
-            value={pinInput}
-            onChange={(e) => setPinInput(e.target.value)}
-            placeholder="PIN Master (opzionale, per ripristino)"
-            className="w-full rounded border px-3 py-2 text-sm"
-            style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface-alt)', color: 'var(--text)' }}
-          />
-          <div className="flex items-center gap-2 text-xs">
-            <span className="font-semibold">Dopo una vincita blocca:</span>
-            <button
-              type="button"
-              onClick={() => setLockModeInput('RIGHE')}
-              className="rounded border px-2.5 py-1 font-bold"
-              style={{
-                backgroundColor: lockModeInput === 'RIGHE' ? 'var(--accent)' : 'transparent',
-                color: lockModeInput === 'RIGHE' ? 'var(--accent-text)' : 'var(--text)',
-                borderColor: 'var(--border)',
-              }}
-            >
-              Solo Riga
-            </button>
-            <button
-              type="button"
-              onClick={() => setLockModeInput('SCHEDA')}
-              className="rounded border px-2.5 py-1 font-bold"
-              style={{
-                backgroundColor: lockModeInput === 'SCHEDA' ? 'var(--accent)' : 'transparent',
-                color: lockModeInput === 'SCHEDA' ? 'var(--accent-text)' : 'var(--text)',
-                borderColor: 'var(--border)',
-              }}
-            >
-              Intera Scheda
-            </button>
+        {/* Popup Rettifica Numero */}
+        {showRectifyModal && state && masterToken && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+            <div className="t-card w-full max-w-sm space-y-4 p-5">
+              <div className="flex items-center justify-between">
+                <h3 className="t-display text-lg font-bold">Rettifica numero</h3>
+                <button onClick={() => setShowRectifyModal(false)}><X size={18} /></button>
+              </div>
+              <p className="text-xs opacity-75">Lascia vuoto "Nuovo" se vuoi solo eliminare il numero.</p>
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  min={1}
+                  max={90}
+                  value={rectifyOld}
+                  onChange={(e) => setRectifyOld(e.target.value)}
+                  placeholder="Vecchio"
+                  className="w-full rounded border px-3 py-2 text-sm"
+                  style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface-alt)' }}
+                />
+                <span>→</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={90}
+                  value={rectifyNew}
+                  onChange={(e) => setRectifyNew(e.target.value)}
+                  placeholder="Nuovo"
+                  className="w-full rounded border px-3 py-2 text-sm"
+                  style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface-alt)' }}
+                />
+              </div>
+              <button
+                onClick={() => {
+                  send({
+                    type: 'RECTIFY_NUMBER',
+                    oldNumber: parseInt(rectifyOld, 10),
+                    newNumber: rectifyNew ? parseInt(rectifyNew, 10) : 0,
+                    masterToken,
+                  });
+                  setRectifyOld('');
+                  setRectifyNew('');
+                  setShowRectifyModal(false);
+                  showToast('Numero rettificato');
+                }}
+                className="t-btn-primary w-full py-2.5 text-sm"
+              >
+                Applica rettifica
+              </button>
+            </div>
           </div>
-          <button onClick={handleCreateRoom} className="t-btn-primary w-full py-2.5 text-sm">
-            Crea e diventa Master
-          </button>
-        </div>
-
-        {homeError && (
-          <p className="text-center text-sm font-semibold" style={{ color: 'var(--accent)' }}>
-            {homeError}
-          </p>
         )}
 
-        <button onClick={() => setRole('tv')} className="t-btn-secondary flex items-center justify-center gap-2 py-2 text-xs">
-          <QrCode size={14} /> Mostra QR Code per TV
-        </button>
+        {toast && (
+          <div className="fixed bottom-4 left-1/2 -translate-x-1/2 rounded-full px-4 py-2 text-xs font-bold shadow-lg" style={{ backgroundColor: 'var(--highlight)', color: 'var(--highlight-text)' }}>
+            {toast}
+          </div>
+        )}
       </div>
     );
   }
 
-  // --- HEADER COMUNE MASTER & PLAYER ---
+  // ==================== 5. PLAYER VIEW (SMARTPHONE UX) ====================
   return (
-    <div className="mx-auto max-w-4xl space-y-4 p-4 pb-16">
-      <div className="t-card flex flex-wrap items-center justify-between gap-3 p-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="t-display text-xl font-bold">{state?.roomName || roomName}</h1>
-            <span
-              className="rounded px-2 py-0.5 text-[11px] font-bold"
-              style={{ backgroundColor: 'var(--highlight)', color: 'var(--highlight-text)' }}
-            >
-              {state?.currentPrize || '...'}
-            </span>
-          </div>
+    <div className="mx-auto max-w-lg space-y-4 p-4 pb-20">
+      {/* Header pulito con Burger */}
+      <header className="t-card flex items-center justify-between px-3.5 py-2.5">
+        <div className="min-w-0">
+          <h1 className="t-display truncate text-lg font-bold">{state?.roomName || roomName}</h1>
           <p className="text-[11px] opacity-70">
-            {connected ? 'Live' : 'Riconnessione...'} {wakeLockActive && '• Always-On'} • Ruolo:{' '}
-            {role === 'master' ? 'Master' : 'Giocatore'}
+            In palio: <strong style={{ color: 'var(--accent)' }}>{state?.currentPrize || '...'}</strong> •{' '}
+            {connected ? 'Live' : 'Offline'}
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <ThemeSwitcher
-            theme={playerTheme}
-            colorMode={playerColorMode}
-            onChangeTheme={(t) => {
-              setPlayerTheme(t);
-              if (role === 'master' && masterToken) {
-                send({ type: 'SET_BOARD_THEME', theme: t, colorMode: playerColorMode, masterToken });
-              }
-            }}
-            onChangeColorMode={(m) => {
-              setPlayerColorMode(m);
-              if (role === 'master' && masterToken) {
-                send({ type: 'SET_BOARD_THEME', theme: playerTheme, colorMode: m, masterToken });
-              }
-            }}
-          />
-          <button
-            onClick={() => setRole('home')}
-            className="t-btn-secondary px-2 py-1 text-xs"
-          >
-            Menu
-          </button>
-        </div>
-      </div>
+        <button onClick={() => setMenuOpen(true)} className="t-btn-secondary p-2" aria-label="Menu">
+          <Menu size={18} />
+        </button>
+      </header>
 
-      {tvMessage && (
-        <div className="t-card p-3 text-center text-sm font-bold" style={{ backgroundColor: 'var(--highlight)', color: 'var(--highlight-text)' }}>
-          {tvMessage}
-        </div>
-      )}
-
-      {/* Ultimi 3 numeri */}
+      {/* Ultimi 3 numeri compatti */}
       {state && (
-        <div className="t-card flex items-center justify-between p-3">
-          <span className="text-xs font-bold uppercase opacity-75">Ultimi 3 usciti</span>
+        <div className="t-card flex items-center justify-between px-4 py-2.5">
+          <span className="text-xs font-bold uppercase opacity-70">Ultimi 3 usciti</span>
           <div className="flex gap-2">
-            {lastThree.length === 0 && <span className="text-sm opacity-50">Nessuno</span>}
+            {lastThree.length === 0 && <span className="text-xs opacity-50">—</span>}
             {lastThree.map((n, i) => (
               <span
                 key={`${n}-${i}`}
-                className="t-display flex h-10 w-10 items-center justify-center rounded-full text-lg font-bold"
+                className="t-display flex h-9 w-9 items-center justify-center rounded-full text-base font-bold"
                 style={{
                   backgroundColor: i === 0 ? 'var(--accent)' : 'var(--surface-alt)',
                   color: i === 0 ? 'var(--accent-text)' : 'var(--text)',
@@ -424,345 +791,282 @@ export default function App() {
         </div>
       )}
 
-      {/* --- MASTER PANEL --- */}
-      {role === 'master' && state && masterToken && (
-        <div className="space-y-4">
-          {/* Richieste "Urla Ambo!" in arrivo */}
-          {state.claims.length > 0 && (
-            <div className="t-card space-y-3 p-4" style={{ borderColor: 'var(--highlight)' }}>
-              <div className="flex items-center gap-2 font-bold">
-                <Bell size={18} style={{ color: 'var(--highlight)' }} />
-                Richieste di vincita in attesa ({state.claims.length})
-              </div>
-              <div className="space-y-2">
-                {state.claims.map((c) => {
-                  const checked = selectedClaims.includes(c.id);
-                  return (
-                    <div
-                      key={c.id}
-                      className="flex items-center justify-between rounded border p-2 text-sm"
-                      style={{ borderColor: 'var(--border)' }}
-                    >
-                      <label className="flex cursor-pointer items-center gap-2">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={(e) =>
-                            setSelectedClaims((prev) =>
-                              e.target.checked ? [...prev, c.id] : prev.filter((id) => id !== c.id)
-                            )
-                          }
-                        />
-                        <span>
-                          <strong>{c.playerName}</strong> ({c.cardLabel}) — <strong>{c.prize}</strong>
-                        </span>
-                      </label>
-                      <button
-                        onClick={() => send({ type: 'REJECT_CLAIM', claimId: c.id, masterToken })}
-                        className="text-xs font-bold opacity-70 hover:opacity-100"
-                        style={{ color: 'var(--accent)' }}
-                      >
-                        Rifiuta
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-              <button
-                disabled={selectedClaims.length === 0}
-                onClick={() => {
-                  send({ type: 'APPROVE_CLAIMS', claimIds: selectedClaims, masterToken });
-                  setSelectedClaims([]);
-                }}
-                className="t-btn-primary w-full py-2 text-sm disabled:opacity-40"
-              >
-                Conferma vincita ai selezionati ({selectedClaims.length})
-              </button>
-            </div>
-          )}
-
-          {/* Premio in palio & Regola blocco */}
-          <div className="t-card space-y-3 p-4">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-bold uppercase opacity-75">Premio corrente:</span>
-              {PRIZE_ORDER.map((p: PrizeType) => (
-                <button
-                  key={p}
-                  onClick={() => send({ type: 'SET_PRIZE', prize: p, masterToken })}
-                  className="rounded border px-2.5 py-1 text-xs font-bold"
-                  style={{
-                    backgroundColor: state.currentPrize === p ? 'var(--accent)' : 'var(--surface-alt)',
-                    color: state.currentPrize === p ? 'var(--accent-text)' : 'var(--text)',
-                    borderColor: 'var(--border)',
-                  }}
-                >
-                  {p}
-                </button>
-              ))}
-            </div>
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="font-bold opacity-75">Blocco (Ambo→Cinquina):</span>
-              {(['RIGHE', 'SCHEDA'] as LockMode[]).map((m) => (
-                <button
-                  key={m}
-                  onClick={() => send({ type: 'SET_LOCK_MODE', lockMode: m, masterToken })}
-                  className="rounded border px-2 py-1 font-bold"
-                  style={{
-                    backgroundColor: state.lockMode === m ? 'var(--highlight)' : 'transparent',
-                    color: state.lockMode === m ? 'var(--highlight-text)' : 'var(--text)',
-                    borderColor: 'var(--border)',
-                  }}
-                >
-                  {m === 'RIGHE' ? 'Solo Riga' : 'Intera Scheda'}
-                </button>
-              ))}
-            </div>
+      {/* Call to action se non ci sono ancora nomi */}
+      {players.length === 0 ? (
+        <div className="t-card space-y-4 p-6 text-center">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full" style={{ backgroundColor: 'var(--highlight)', color: 'var(--highlight-text)' }}>
+            <UserPlus size={28} />
           </div>
-
-          {/* Estrazione e Rettifica */}
-          <div className="t-card space-y-3 p-4">
-            <div className="flex flex-wrap gap-2">
-              <input
-                type="number"
-                min={1}
-                max={90}
-                value={manualNumber}
-                onChange={(e) => setManualNumber(e.target.value)}
-                placeholder="Numero (1-90)"
-                className="w-32 rounded border px-3 py-2 text-sm"
-                style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface-alt)', color: 'var(--text)' }}
-              />
-              <button
-                onClick={() => {
-                  const n = parseInt(manualNumber, 10);
-                  if (n >= 1 && n <= 90) {
-                    send({ type: 'DRAW_NUMBER', number: n, masterToken });
-                    setManualNumber('');
-                  }
-                }}
-                className="t-btn-primary px-4 py-2 text-sm"
-              >
-                Segna numero
-              </button>
-              <button
-                onClick={() => send({ type: 'UNDO_LAST', masterToken })}
-                className="t-btn-secondary flex items-center gap-1 px-3 py-2 text-sm"
-              >
-                <Undo2 size={14} /> Annulla ultimo
-              </button>
-              <button
-                onClick={() => {
-                  if (confirm('Vuoi azzerare la partita?')) {
-                    send({ type: 'RESET_GAME', masterToken });
-                  }
-                }}
-                className="t-btn-secondary flex items-center gap-1 px-3 py-2 text-sm"
-              >
-                <RotateCcw size={14} /> Nuova manche
-              </button>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 pt-2 text-xs">
-              <span className="font-bold opacity-75">Rettifica numero:</span>
-              <input
-                type="number"
-                min={1}
-                max={90}
-                value={rectifyOld}
-                onChange={(e) => setRectifyOld(e.target.value)}
-                placeholder="Vecchio"
-                className="w-20 rounded border px-2 py-1"
-                style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface-alt)' }}
-              />
-              <span>→</span>
-              <input
-                type="number"
-                min={1}
-                max={90}
-                value={rectifyNew}
-                onChange={(e) => setRectifyNew(e.target.value)}
-                placeholder="Nuovo"
-                className="w-20 rounded border px-2 py-1"
-                style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface-alt)' }}
-              />
-              <button
-                onClick={() => {
-                  send({
-                    type: 'RECTIFY_NUMBER',
-                    oldNumber: parseInt(rectifyOld, 10),
-                    newNumber: rectifyNew ? parseInt(rectifyNew, 10) : 0,
-                    masterToken,
-                  });
-                  setRectifyOld('');
-                  setRectifyNew('');
-                }}
-                className="t-btn-secondary px-3 py-1"
-              >
-                Applica
-              </button>
-            </div>
+          <div>
+            <h2 className="t-display text-2xl font-bold">Ciao! Come ti chiami?</h2>
+            <p className="mt-1 text-sm opacity-75">
+              Scrivi il tuo nome per iniziare a caricare le tue cartelle. Potrai aggiungere anche altri nomi (es. figli o familiari).
+            </p>
           </div>
-
-          <div className="t-card p-3">
-            <Board
-              drawnNumbers={state.drawnNumbers}
-              interactive
-              onToggleNumber={(n) => {
-                if (state.drawnNumbers.includes(n)) {
-                  send({ type: 'RECTIFY_NUMBER', oldNumber: n, newNumber: 0, masterToken });
-                } else {
-                  send({ type: 'DRAW_NUMBER', number: n, masterToken });
-                }
-              }}
-            />
-          </div>
-        </div>
-      )}
-
-      {/* --- PLAYER PANEL --- */}
-      {role === 'player' && state && (
-        <div className="space-y-4">
-          <div className="t-card p-3">
-            <h2 className="mb-2 text-xs font-bold uppercase opacity-75">Tabellone</h2>
-            <Board drawnNumbers={state.drawnNumbers} compact />
-          </div>
-
-          {/* Aggiungi profilo giocatore */}
-          <div className="t-card flex flex-wrap gap-2 p-3">
+          <div className="flex gap-2">
             <input
               type="text"
               value={newPlayerName}
               onChange={(e) => setNewPlayerName(e.target.value)}
-              placeholder="Aggiungi nome (es. Sofia, Marco)"
-              className="flex-1 rounded border px-3 py-2 text-sm"
+              placeholder="Il tuo nome..."
+              className="flex-1 rounded border px-3 py-2.5 text-sm"
               style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface-alt)', color: 'var(--text)' }}
+              onKeyDown={(e) => e.key === 'Enter' && addPlayer()}
             />
-            <button onClick={addPlayer} className="t-btn-primary flex items-center gap-1 px-4 py-2 text-sm">
-              <Users size={16} /> Aggiungi Nome
+            <button onClick={addPlayer} className="t-btn-primary px-5 py-2.5 text-sm">
+              Inizia
             </button>
           </div>
-
-          {/* Schedine per ogni profilo */}
+        </div>
+      ) : (
+        <>
+          {/* Lista profili con cartelle impilate (Accordion) */}
           {players.map((player) => (
-            <div key={player.id} className="t-card space-y-3 p-4">
-              <div className="flex items-center justify-between">
-                <h3 className="t-display text-xl font-bold">{player.name}</h3>
+            <section key={player.id} className="t-card space-y-3 p-4">
+              <div className="flex items-center justify-between gap-2">
+                {editingPlayerId === player.id ? (
+                  <div className="flex flex-1 gap-1.5">
+                    <input
+                      type="text"
+                      value={editingPlayerName}
+                      onChange={(e) => setEditingPlayerName(e.target.value)}
+                      className="flex-1 rounded border px-2 py-1 text-sm"
+                      style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface-alt)' }}
+                      autoFocus
+                      onKeyDown={(e) => e.key === 'Enter' && savePlayerRename(player.id)}
+                    />
+                    <button onClick={() => savePlayerRename(player.id)} className="t-btn-primary px-2.5 py-1 text-xs">
+                      OK
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <h3 className="t-display text-xl font-bold">{player.name}</h3>
+                    <button
+                      onClick={() => { setEditingPlayerId(player.id); setEditingPlayerName(player.name); }}
+                      className="opacity-50 hover:opacity-100"
+                      title="Cambia nome"
+                    >
+                      <Pencil size={14} />
+                    </button>
+                    <button
+                      onClick={() => deletePlayer(player.id, player.name)}
+                      className="opacity-50 hover:opacity-100"
+                      title="Elimina giocatore"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                )}
+
                 <button
                   onClick={() => setAddingCardFor(player.id)}
-                  className="t-btn-secondary flex items-center gap-1 px-3 py-1.5 text-xs"
+                  className="t-btn-secondary flex items-center gap-1 px-2.5 py-1.5 text-xs"
                 >
-                  <Plus size={14} /> Aggiungi Schedina
+                  <Plus size={14} /> Cartella
                 </button>
               </div>
 
               {addingCardFor === player.id && (
                 <CardEditor
+                  defaultLabel={`Cartella #${player.cards.length + 1}`}
                   onSave={(card) => addCardToPlayer(player.id, card)}
                   onCancel={() => setAddingCardFor(null)}
                 />
               )}
 
-              {player.cards.length === 0 && (
-                <p className="text-xs opacity-60">Nessuna schedina caricata per {player.name}.</p>
+              {player.cards.length === 0 && addingCardFor !== player.id && (
+                <p className="text-xs opacity-60">Nessuna cartella ancora. Premi "+ Cartella" per aggiungerla.</p>
               )}
 
-              <div className="grid gap-3 md:grid-cols-2">
+              {/* Cartelle impilate (Accordion) */}
+              <div className="space-y-2">
                 {player.cards.map((card) => {
-                  const drawnSet = new Set(state.drawnNumbers);
-                  const { cardLocked, lockedRows } = getLockedStatus(card.id, state);
-                  const win = checkEligibleWin(card, state);
+                  const isOpen = openCardId === card.id;
+                  const drawnSet = state ? new Set(state.drawnNumbers) : new Set<number>();
+                  const { cardLocked, lockedRows } = state
+                    ? getLockedStatus(card.id, state)
+                    : { cardLocked: false, lockedRows: new Set<number>() };
+                  const win = state ? checkEligibleWin(card, state) : null;
+                  const progress = state ? getCardProgress(card, state) : { maxRowHits: 0, totalHits: 0 };
 
                   return (
                     <div
                       key={card.id}
-                      className="rounded border p-3 space-y-2"
+                      className="overflow-hidden rounded-lg border"
                       style={{
                         borderColor: win ? 'var(--highlight)' : 'var(--border)',
                         backgroundColor: 'var(--surface-alt)',
                         opacity: cardLocked ? 0.65 : 1,
                       }}
                     >
-                      <div className="flex items-center justify-between text-xs font-bold">
-                        <span>
-                          {card.label} {cardLocked && '(Bloccata fino a Tombola)'}
-                        </span>
-                        <button onClick={() => removeCard(player.id, card.id)} className="opacity-60 hover:opacity-100">
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
+                      {/* Testata cliccabile della cartella */}
+                      <button
+                        type="button"
+                        onClick={() => setOpenCardId(isOpen ? null : card.id)}
+                        className="flex w-full items-center justify-between px-3 py-2.5 text-left"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-bold">{card.label}</span>
+                          {win ? (
+                            <span className="rounded px-2 py-0.5 text-[10px] font-bold" style={{ backgroundColor: 'var(--highlight)', color: 'var(--highlight-text)' }}>
+                              {win.prize}!
+                            </span>
+                          ) : (
+                            <span className="text-[11px] opacity-65">
+                              {cardLocked ? 'Bloccata' : `${progress.totalHits}/15 estratti`}
+                            </span>
+                          )}
+                        </div>
+                        {isOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                      </button>
 
-                      <div className="space-y-1">
-                        {card.grid.map((row, r) => {
-                          const rowLocked = lockedRows.has(r);
-                          return (
-                            <div
-                              key={r}
-                              className="grid grid-cols-9 gap-1 rounded"
-                              style={{ opacity: rowLocked ? 0.45 : 1 }}
+                      {/* Griglia visibile solo quando aperta */}
+                      {isOpen && (
+                        <div className="space-y-2 border-t p-2.5" style={{ borderColor: 'var(--border)' }}>
+                          <div className="space-y-1">
+                            {card.grid.map((row, r) => (
+                              <div
+                                key={r}
+                                className="grid grid-cols-9 gap-1"
+                                style={{ opacity: lockedRows.has(r) ? 0.45 : 1 }}
+                              >
+                                {row.map((num, c) => {
+                                  const hit = num !== null && drawnSet.has(num);
+                                  return (
+                                    <div
+                                      key={c}
+                                      className="t-display flex h-8 items-center justify-center rounded border text-xs font-bold"
+                                      style={{
+                                        borderColor: 'var(--border)',
+                                        backgroundColor: hit ? 'var(--accent)' : num ? 'var(--surface)' : 'transparent',
+                                        color: hit ? 'var(--accent-text)' : 'var(--text)',
+                                      }}
+                                    >
+                                      {num ?? ''}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            ))}
+                          </div>
+                          <div className="flex justify-end">
+                            <button
+                              onClick={() => removeCard(player.id, card.id)}
+                              className="text-[11px] font-semibold opacity-60 hover:opacity-100"
                             >
-                              {row.map((num, c) => {
-                                const hit = num !== null && drawnSet.has(num);
-                                return (
-                                  <div
-                                    key={c}
-                                    className="t-display flex h-8 items-center justify-center rounded border text-xs font-bold"
-                                    style={{
-                                      borderColor: 'var(--border)',
-                                      backgroundColor: hit ? 'var(--accent)' : num ? 'var(--surface)' : 'transparent',
-                                      color: hit ? 'var(--accent-text)' : 'var(--text)',
-                                    }}
-                                  >
-                                    {num ?? ''}
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          );
-                        })}
-                      </div>
+                              Elimina cartella
+                            </button>
+                          </div>
+                        </div>
+                      )}
 
-                      {win && (
-                        <button
-                          onClick={() =>
-                            send({
-                              type: 'CLAIM_PRIZE',
-                              playerName: player.name,
-                              cardId: card.id,
-                              cardLabel: card.label,
-                              prize: win.prize,
-                              rowIndex: win.rowIndex,
-                              clientId,
-                            })
-                          }
-                          className="t-btn-primary flex w-full items-center justify-center gap-2 py-2 text-sm"
-                          style={{ backgroundColor: 'var(--highlight)', color: 'var(--highlight-text)' }}
-                        >
-                          <Bell size={16} /> URLA {win.prize}!
-                        </button>
+                      {/* Bottone URLA visibile anche se la cartella è chiusa! */}
+                      {win && state && (
+                        <div className="p-2 pt-0">
+                          <button
+                            onClick={() =>
+                              send({
+                                type: 'CLAIM_PRIZE',
+                                playerName: player.name,
+                                cardId: card.id,
+                                cardLabel: card.label,
+                                prize: win.prize,
+                                rowIndex: win.rowIndex,
+                                clientId,
+                              })
+                            }
+                            className="t-btn-primary flex w-full items-center justify-center gap-2 py-2 text-sm"
+                            style={{ backgroundColor: 'var(--highlight)', color: 'var(--highlight-text)' }}
+                          >
+                            <Bell size={16} /> URLA {win.prize}!
+                          </button>
+                        </div>
                       )}
                     </div>
                   );
                 })}
               </div>
-            </div>
+            </section>
           ))}
 
-          {/* Link di recupero Master */}
-          {!masterToken && (
-            <div className="t-card flex items-center gap-2 p-3 text-xs">
+          {/* Sezione compatta per aggiungere un altro giocatore */}
+          {showAddPlayerInput ? (
+            <div className="t-card flex gap-2 p-3">
               <input
                 type="text"
-                value={pinInput}
-                onChange={(e) => setPinInput(e.target.value)}
-                placeholder="PIN Master (se sei il Master)"
-                className="flex-1 rounded border px-2 py-1"
-                style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface-alt)' }}
+                value={newPlayerName}
+                onChange={(e) => setNewPlayerName(e.target.value)}
+                placeholder="Nome altro giocatore..."
+                className="flex-1 rounded border px-3 py-1.5 text-sm"
+                style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface-alt)', color: 'var(--text)' }}
+                autoFocus
+                onKeyDown={(e) => e.key === 'Enter' && addPlayer()}
               />
-              <button onClick={handleRecoverMaster} className="t-btn-secondary px-3 py-1">
-                Ripristina Master
+              <button onClick={addPlayer} className="t-btn-primary px-3 py-1.5 text-xs">
+                Aggiungi
+              </button>
+              <button onClick={() => setShowAddPlayerInput(false)} className="t-btn-secondary px-2 py-1.5 text-xs">
+                <X size={14} />
               </button>
             </div>
+          ) : (
+            <button
+              onClick={() => setShowAddPlayerInput(true)}
+              className="t-btn-secondary flex w-full items-center justify-center gap-1.5 py-2 text-xs opacity-85"
+            >
+              <UserPlus size={14} /> Aggiungi un altro nome
+            </button>
           )}
+        </>
+      )}
+
+      {/* Sidebar Menu Giocatore */}
+      <Drawer open={menuOpen} onClose={() => setMenuOpen(false)} title="Menu Giocatore">
+        <button
+          onClick={() => { setMenuOpen(false); setShowBoardModal(true); }}
+          className="t-btn-primary flex w-full items-center justify-center gap-2 py-2.5 text-sm"
+        >
+          <Grid3X3 size={16} /> Vedi Tabellone Completo
+        </button>
+
+        <div className="border-t pt-4" style={{ borderColor: 'var(--border)' }}>
+          <ThemeSwitcher
+            theme={playerTheme}
+            colorMode={playerColorMode}
+            onChangeTheme={setPlayerTheme}
+            onChangeColorMode={setPlayerColorMode}
+          />
+        </div>
+
+        <button
+          onClick={() => { setMenuOpen(false); setScreen('home'); }}
+          className="t-btn-secondary flex w-full items-center gap-2 px-3 py-2.5 text-sm"
+        >
+          <Home size={16} /> Torna alla Home
+        </button>
+      </Drawer>
+
+      {/* Modale Tabellone Completo per Giocatore */}
+      {showBoardModal && state && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3">
+          <div className="t-card flex max-h-[90vh] w-full max-w-lg flex-col gap-3 p-4">
+            <div className="flex items-center justify-between">
+              <h3 className="t-display text-lg font-bold">Tabellone (1–90)</h3>
+              <button onClick={() => setShowBoardModal(false)} className="t-btn-secondary p-1.5">
+                <X size={18} />
+              </button>
+            </div>
+            <div className="overflow-y-auto">
+              <Board drawnNumbers={state.drawnNumbers} />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {toast && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 rounded-full px-4 py-2 text-xs font-bold shadow-lg" style={{ backgroundColor: 'var(--highlight)', color: 'var(--highlight-text)' }}>
+          {toast}
         </div>
       )}
     </div>

@@ -31,7 +31,6 @@ export class GameRoom {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
 
-    // --- TV PAIRING CHANNEL ---
     if (url.pathname === '/tv-pair' && request.method === 'POST') {
       const body = (await request.json()) as { roomName?: string };
       const roomName = (body.roomName || '').trim();
@@ -62,7 +61,6 @@ export class GameRoom {
       return new Response(null, { status: 101, webSocket: client });
     }
 
-    // --- GAME ROOM HTTP API ---
     if (url.pathname === '/init' && request.method === 'POST') {
       const existing = await this.getGameState();
       if (existing && existing.exists) {
@@ -120,7 +118,6 @@ export class GameRoom {
       return new Response(JSON.stringify({ ok: true, masterToken }), { status: 200 });
     }
 
-    // --- GAME ROOM WEBSOCKET ---
     if (request.headers.get('Upgrade') === 'websocket') {
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
@@ -165,7 +162,6 @@ export class GameRoom {
       return;
     }
 
-    // Player sends "URLA [PREMIO]!"
     if (msg.type === 'CLAIM_PRIZE') {
       const claim: ClaimRequest = {
         id: crypto.randomUUID(),
@@ -177,7 +173,6 @@ export class GameRoom {
         clientId: String(msg.clientId || ''),
         createdAt: Date.now(),
       };
-      // Prevent duplicate claim for same card + prize
       const dup = game.claims.some(
         (c) => c.cardId === claim.cardId && c.prize === claim.prize && c.rowIndex === claim.rowIndex
       );
@@ -190,7 +185,6 @@ export class GameRoom {
       return;
     }
 
-    // Master-only actions below
     if (!(await this.isMaster(msg.masterToken))) {
       ws.send(JSON.stringify({ type: 'ERROR', message: 'Azione riservata al Master.' }));
       return;
@@ -224,10 +218,8 @@ export class GameRoom {
           const idx = game.drawnNumbers.indexOf(oldNum);
           if (idx !== -1) {
             if (!newNum || newNum < 1 || newNum > 90) {
-              // Remove
               game.drawnNumbers.splice(idx, 1);
             } else if (!game.drawnNumbers.includes(newNum)) {
-              // Replace
               game.drawnNumbers[idx] = newNum;
             }
             await this.saveGameState(game);
@@ -287,10 +279,8 @@ export class GameRoom {
         if (!game.awardedPrizes.includes(prize)) {
           game.awardedPrizes.push(prize);
         }
-        // Clear pending claims for this prize
         game.claims = game.claims.filter((c) => c.prize !== prize);
 
-        // Auto-advance prize
         const order: PrizeType[] = ['AMBO', 'TERNO', 'QUATERNA', 'CINQUINA', 'TOMBOLA'];
         const curIdx = order.indexOf(prize);
         if (curIdx >= 0 && curIdx < order.length - 1) {

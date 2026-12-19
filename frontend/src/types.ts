@@ -6,7 +6,6 @@ export type ColorMode = 'light' | 'dark';
 export interface PlayerCard {
   id: string;
   label: string;
-  /** 3 righe x 9 colonne. 0 = casella vuota */
   grid: (number | null)[][];
 }
 

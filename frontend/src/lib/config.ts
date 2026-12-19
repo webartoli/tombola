@@ -10,8 +10,3 @@ export function getOrCreateClientId(): string {
   }
   return id;
 }
-
-export function isDesktopOrTv(): boolean {
-  if (typeof window === 'undefined') return false;
-  return window.innerWidth >= 1024;
-}

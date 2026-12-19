@@ -9,7 +9,7 @@ export interface ClaimRequest {
   cardId: string;
   cardLabel: string;
   prize: PrizeType;
-  rowIndex: number | null; // null per tombola
+  rowIndex: number | null;
   clientId: string;
   createdAt: number;
 }
@@ -38,8 +38,4 @@ export interface GameState {
   awardedPrizes: PrizeType[];
   createdAt: number;
   updatedAt: number;
-}
-
-export interface TvPairState {
-  pairedRoom: string | null;
 }
