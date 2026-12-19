@@ -1,0 +1,45 @@
+export type PrizeType = 'AMBO' | 'TERNO' | 'QUATERNA' | 'CINQUINA' | 'TOMBOLA';
+export type LockMode = 'RIGHE' | 'SCHEDA';
+export type ThemeId = 'nonna' | 'circolo' | 'minimal';
+export type ColorMode = 'light' | 'dark';
+
+export interface ClaimRequest {
+  id: string;
+  playerName: string;
+  cardId: string;
+  cardLabel: string;
+  prize: PrizeType;
+  rowIndex: number | null; // null per tombola
+  clientId: string;
+  createdAt: number;
+}
+
+export interface WinnerRecord {
+  prize: PrizeType;
+  winners: {
+    playerName: string;
+    cardId: string;
+    cardLabel: string;
+    rowIndex: number | null;
+  }[];
+  confirmedAt: number;
+}
+
+export interface GameState {
+  roomName: string;
+  exists: boolean;
+  drawnNumbers: number[];
+  currentPrize: PrizeType;
+  lockMode: LockMode;
+  boardTheme: ThemeId;
+  boardColorMode: ColorMode;
+  claims: ClaimRequest[];
+  winners: WinnerRecord[];
+  awardedPrizes: PrizeType[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface TvPairState {
+  pairedRoom: string | null;
+}
