@@ -273,6 +273,7 @@ export class GameRoom {
             cardLabel: c.cardLabel,
             rowIndex: c.rowIndex,
           })),
+          drawnCount: game.drawnNumbers.length,
           confirmedAt: Date.now(),
         };
         game.winners.push(record);
@@ -298,6 +299,36 @@ export class GameRoom {
         game.claims = game.claims.filter((c) => c.id !== claimId);
         await this.saveGameState(game);
         this.broadcast({ type: 'STATE_SYNC', state: game });
+        break;
+      }
+
+      case 'RECORD_VERIFIED_WIN': {
+        const prize = msg.prize as PrizeType;
+        const numbers = Array.isArray(msg.numbers)
+          ? msg.numbers.map((n: any) => Number(n)).filter((n: number) => n >= 1 && n <= 90)
+          : [];
+        const playerName = String(msg.playerName || '').trim();
+        const record = {
+          prize,
+          winners: playerName
+            ? [{ playerName: playerName.slice(0, 40), cardId: 'manual', cardLabel: 'Verifica', rowIndex: null }]
+            : [],
+          numbers,
+          drawnCount: game.drawnNumbers.length,
+          confirmedAt: Date.now(),
+        };
+        game.winners.push(record);
+        if (!game.awardedPrizes.includes(prize)) {
+          game.awardedPrizes.push(prize);
+        }
+        const order: PrizeType[] = ['AMBO', 'TERNO', 'QUATERNA', 'CINQUINA', 'TOMBOLA'];
+        const curIdx = order.indexOf(prize);
+        if (curIdx >= 0 && curIdx < order.length - 1) {
+          game.currentPrize = order[curIdx + 1];
+        }
+        await this.saveGameState(game);
+        this.broadcast({ type: 'STATE_SYNC', state: game });
+        this.broadcast({ type: 'WINNER_ANNOUNCED', winner: record });
         break;
       }
 

@@ -22,6 +22,8 @@ export interface WinnerRecord {
     cardLabel: string;
     rowIndex: number | null;
   }[];
+  numbers?: number[];
+  drawnCount?: number;
   confirmedAt: number;
 }
 

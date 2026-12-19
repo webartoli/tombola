@@ -4,8 +4,11 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  CheckCircle2,
   ChevronUp,
   Grid3X3,
+  Lock,
+  Unlock,
   Hash,
   Home,
   KeyRound,
@@ -38,6 +41,8 @@ type Screen = 'home' | 'master-new' | 'master-recover' | 'player-join' | 'master
 const PLAYERS_KEY = 'tombola_players_v2';
 const THEME_KEY = 'tombola_theme_v2';
 const MODE_KEY = 'tombola_mode_v2';
+const LAST_COUNT_KEY = 'tombola_last_count_v4';
+const AUTO_COLLAPSE_KEY = 'tombola_auto_collapse_v4';
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>('home');
@@ -80,7 +85,20 @@ export default function App() {
   const [editingPlayerId, setEditingPlayerId] = useState<string | null>(null);
   const [editingPlayerName, setEditingPlayerName] = useState('');
   const [addingCardFor, setAddingCardFor] = useState<string | null>(null);
-  const [openCardId, setOpenCardId] = useState<string | null>(null);
+  const [openCardIds, setOpenCardIds] = useState<string[]>([]);
+  const [autoCollapseCards, setAutoCollapseCards] = useState<boolean>(() => {
+    const saved = localStorage.getItem(AUTO_COLLAPSE_KEY);
+    return saved === null ? true : saved === 'true';
+  });
+  const [lastNumbersCount, setLastNumbersCount] = useState<number>(() => {
+    const saved = localStorage.getItem(LAST_COUNT_KEY);
+    return saved === null ? 3 : Math.max(0, Math.min(5, parseInt(saved, 10) || 3));
+  });
+  const [editsLocked, setEditsLocked] = useState<boolean>(false);
+  const [autoLockedOnce, setAutoLockedOnce] = useState<boolean>(false);
+  const [verifyMode, setVerifyMode] = useState<boolean>(false);
+  const [verifyNumbers, setVerifyNumbers] = useState<number[]>([]);
+  const [verifyPlayerName, setVerifyPlayerName] = useState<string>('');
   const [selectedClaims, setSelectedClaims] = useState<string[]>([]);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -95,6 +113,22 @@ export default function App() {
     localStorage.setItem(THEME_KEY, playerTheme);
     localStorage.setItem(MODE_KEY, playerColorMode);
   }, [playerTheme, playerColorMode]);
+
+  useEffect(() => {
+    localStorage.setItem(LAST_COUNT_KEY, String(lastNumbersCount));
+  }, [lastNumbersCount]);
+
+  useEffect(() => {
+    localStorage.setItem(AUTO_COLLAPSE_KEY, String(autoCollapseCards));
+  }, [autoCollapseCards]);
+
+  // Auto-disabilita modifiche giocatore all'arrivo del primo numero dal Master
+  useEffect(() => {
+    if (screen === 'player' && state && state.drawnNumbers.length > 0 && !autoLockedOnce) {
+      setEditsLocked(true);
+      setAutoLockedOnce(true);
+    }
+  }, [screen, state?.drawnNumbers.length, autoLockedOnce]);
 
   const activeTheme = screen === 'tv' && state ? state.boardTheme : playerTheme;
   const activeColorMode = screen === 'tv' && state ? state.boardColorMode : playerColorMode;
@@ -242,7 +276,7 @@ export default function App() {
       prev.map((p) => (p.id === playerId ? { ...p, cards: [...p.cards, card] } : p))
     );
     setAddingCardFor(null);
-    setOpenCardId(card.id);
+    setOpenCardIds((prev) => (autoCollapseCards ? [card.id] : [...prev, card.id]));
   };
 
   const removeCard = (playerId: string, cardId: string) => {
@@ -258,8 +292,24 @@ export default function App() {
     send({ type: 'SET_PRIZE', prize: PRIZE_ORDER[nextIdx], masterToken });
   };
 
-  const lastThree = state ? state.drawnNumbers.slice(-3).reverse() : [];
+  const lastDrawnDisplay = state && lastNumbersCount > 0 ? state.drawnNumbers.slice(-lastNumbersCount).reverse() : [];
+  const lastThreeTv = state ? state.drawnNumbers.slice(-3).reverse() : [];
   const lastWinner = state && state.winners.length > 0 ? state.winners[state.winners.length - 1] : null;
+  const verifyRequiredCount = state
+    ? state.currentPrize === 'AMBO' ? 2
+      : state.currentPrize === 'TERNO' ? 3
+      : state.currentPrize === 'QUATERNA' ? 4
+      : state.currentPrize === 'CINQUINA' ? 5
+      : 15
+    : 2;
+
+  const handleToggleCard = (cardId: string) => {
+    setOpenCardIds((prev) => {
+      const isOpen = prev.includes(cardId);
+      if (isOpen) return prev.filter((id) => id !== cardId);
+      return autoCollapseCards ? [cardId] : [...prev, cardId];
+    });
+  };
 
   // ==================== 1. HOME (4 PULSANTI) ====================
   if (screen === 'home') {
@@ -437,8 +487,8 @@ export default function App() {
             <div className="space-y-2">
               <p className="text-[11px] font-bold uppercase tracking-widest opacity-60">Ultimi 3 usciti</p>
               <div className="flex justify-center gap-2">
-                {lastThree.length === 0 && <span className="opacity-40 text-sm">—</span>}
-                {lastThree.map((n, i) => (
+                {lastThreeTv.length === 0 && <span className="opacity-40 text-sm">—</span>}
+                {lastThreeTv.map((n, i) => (
                   <div
                     key={`${n}-${i}`}
                     className="t-display flex h-16 w-16 items-center justify-center rounded-full text-3xl font-bold shadow"
@@ -454,14 +504,41 @@ export default function App() {
               </div>
             </div>
 
-            {lastWinner && (
-              <div className="rounded-lg border p-3 text-xs space-y-1" style={{ borderColor: 'var(--highlight)', backgroundColor: 'var(--surface-alt)' }}>
-                <div className="flex items-center gap-1.5 font-bold" style={{ color: 'var(--highlight)' }}>
-                  <Trophy size={14} /> Ultima vincita: {lastWinner.prize}
-                </div>
-                <p className="font-semibold">
-                  {lastWinner.winners.map((w) => `${w.playerName} (${w.cardLabel})`).join(', ')}
-                </p>
+            {state.winners.length > 0 && (
+              <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                <p className="text-[11px] font-bold uppercase tracking-widest opacity-60">Albo vincite</p>
+                {state.winners.map((rec, idx) => (
+                  <div
+                    key={`${rec.prize}-${idx}`}
+                    className="rounded-lg border p-2.5 text-xs space-y-1"
+                    style={{ borderColor: 'var(--highlight)', backgroundColor: 'var(--surface-alt)' }}
+                  >
+                    <div className="flex items-center justify-between font-bold" style={{ color: 'var(--highlight)' }}>
+                      <span className="flex items-center gap-1"><Trophy size={12} /> {rec.prize}</span>
+                      {rec.drawnCount !== undefined && (
+                        <span className="text-[10px] opacity-75">al {rec.drawnCount}° num.</span>
+                      )}
+                    </div>
+                    {rec.winners.length > 0 && (
+                      <p className="font-semibold">
+                        {rec.winners.map((w) => (w.cardLabel && w.cardLabel !== 'Verifica' ? `${w.playerName} (${w.cardLabel})` : w.playerName)).join(', ')}
+                      </p>
+                    )}
+                    {rec.numbers && rec.numbers.length > 0 && (
+                      <div className="flex flex-wrap gap-1 pt-0.5">
+                        {rec.numbers.map((num) => (
+                          <span
+                            key={num}
+                            className="t-display inline-flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold"
+                            style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
+                          >
+                            {num}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
               </div>
             )}
           </div>
@@ -499,14 +576,28 @@ export default function App() {
             </p>
           </div>
           <div className="flex items-center gap-2">
-            {/* Switch Tastierino / Tabellone */}
+            {/* Pulsante Verifica Vincita */}
             <button
-              onClick={() => setMasterInputMode((m) => (m === 'keypad' ? 'board' : 'keypad'))}
-              className="t-btn-secondary flex items-center gap-1 px-2.5 py-1.5 text-xs"
+              onClick={() => {
+                setVerifyMode((v) => !v);
+                setVerifyNumbers([]);
+                setVerifyPlayerName('');
+              }}
+              className={verifyMode ? 't-btn-primary flex items-center gap-1 px-2.5 py-1.5 text-xs' : 't-btn-secondary flex items-center gap-1 px-2.5 py-1.5 text-xs'}
             >
-              {masterInputMode === 'keypad' ? <Grid3X3 size={14} /> : <Hash size={14} />}
-              {masterInputMode === 'keypad' ? 'Tabellone' : 'Tastierino'}
+              <CheckCircle2 size={14} />
+              {verifyMode ? 'Esci verifica' : 'Verifica'}
             </button>
+            {/* Switch Tastierino / Tabellone */}
+            {!verifyMode && (
+              <button
+                onClick={() => setMasterInputMode((m) => (m === 'keypad' ? 'board' : 'keypad'))}
+                className="t-btn-secondary flex items-center gap-1 px-2.5 py-1.5 text-xs"
+              >
+                {masterInputMode === 'keypad' ? <Grid3X3 size={14} /> : <Hash size={14} />}
+                {masterInputMode === 'keypad' ? 'Tabellone' : 'Tastierino'}
+              </button>
+            )}
             <button onClick={() => setMenuOpen(true)} className="t-btn-secondary p-2" aria-label="Menu">
               <Menu size={18} />
             </button>
@@ -585,10 +676,90 @@ export default function App() {
           </div>
         )}
 
-        {/* Area principale: Tastierino o Tabellone */}
+        {/* Area principale: Verifica Vincita, Tastierino o Tabellone */}
         {state && masterToken && (
-          <div className="flex-1 min-h-0">
-            {masterInputMode === 'keypad' ? (
+          <div className="flex-1 min-h-0 flex flex-col gap-2">
+            {verifyMode ? (
+              <>
+                <div className="t-card p-3 space-y-2 shrink-0" style={{ borderColor: 'var(--highlight)' }}>
+                  <div className="flex items-center justify-between text-xs font-bold">
+                    <span style={{ color: 'var(--highlight)' }}>
+                      Verifica {state.currentPrize} ({verifyNumbers.length}/{verifyRequiredCount} numeri)
+                    </span>
+                    {verifyNumbers.length > 0 && (
+                      <button onClick={() => setVerifyNumbers([])} className="opacity-60 hover:opacity-100">
+                        Svuota
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 min-h-[28px]">
+                    {verifyNumbers.length === 0 && (
+                      <span className="text-[11px] opacity-60">Inserisci col tastierino i numeri dichiarati...</span>
+                    )}
+                    {verifyNumbers.map((num) => (
+                      <button
+                        key={num}
+                        onClick={() => setVerifyNumbers((prev) => prev.filter((x) => x !== num))}
+                        className="t-display flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-bold"
+                        style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
+                      >
+                        {num} <X size={10} />
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex gap-2 pt-1">
+                    <input
+                      type="text"
+                      value={verifyPlayerName}
+                      onChange={(e) => setVerifyPlayerName(e.target.value)}
+                      placeholder="Nome vincitore (opzionale)"
+                      className="flex-1 rounded border px-2.5 py-1.5 text-xs"
+                      style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface-alt)', color: 'var(--text)' }}
+                    />
+                    <button
+                      disabled={verifyNumbers.length !== verifyRequiredCount}
+                      onClick={() => {
+                        send({
+                          type: 'RECORD_VERIFIED_WIN',
+                          prize: state.currentPrize,
+                          numbers: verifyNumbers,
+                          playerName: verifyPlayerName.trim(),
+                          masterToken,
+                        });
+                        setVerifyNumbers([]);
+                        setVerifyPlayerName('');
+                        setVerifyMode(false);
+                        showToast(`Vincita ${state.currentPrize} pubblicata sulla TV!`);
+                      }}
+                      className="t-btn-primary px-3 py-1.5 text-xs disabled:opacity-40"
+                      style={{ backgroundColor: 'var(--highlight)', color: 'var(--highlight-text)' }}
+                    >
+                      Conferma
+                    </button>
+                  </div>
+                </div>
+                <div className="flex-1 min-h-0">
+                  <NumberKeypad
+                    drawnNumbers={[]}
+                    onSubmitNumber={(n) => {
+                      if (!state.drawnNumbers.includes(n)) {
+                        showToast(`Il ${n} NON è ancora uscito!`);
+                        return;
+                      }
+                      if (verifyNumbers.includes(n)) {
+                        showToast(`Il ${n} è già nella verifica.`);
+                        return;
+                      }
+                      if (verifyNumbers.length >= verifyRequiredCount) {
+                        showToast(`Hai già inserito ${verifyRequiredCount} numeri per ${state.currentPrize}.`);
+                        return;
+                      }
+                      setVerifyNumbers((prev) => [...prev, n]);
+                    }}
+                  />
+                </div>
+              </>
+            ) : masterInputMode === 'keypad' ? (
               <NumberKeypad
                 drawnNumbers={state.drawnNumbers}
                 onSubmitNumber={(n) => send({ type: 'DRAW_NUMBER', number: n, masterToken })}
@@ -666,20 +837,27 @@ export default function App() {
             </div>
           )}
 
-          <div className="border-b pb-4" style={{ borderColor: 'var(--border)' }}>
+          <div className="space-y-2 border-b pb-4" style={{ borderColor: 'var(--border)' }}>
+            <span className="text-xs font-bold uppercase tracking-wider opacity-70">Il tuo tema (Locale)</span>
             <ThemeSwitcher
               theme={playerTheme}
               colorMode={playerColorMode}
-              onChangeTheme={(t) => {
-                setPlayerTheme(t);
-                if (masterToken) send({ type: 'SET_BOARD_THEME', theme: t, colorMode: playerColorMode, masterToken });
-              }}
-              onChangeColorMode={(m) => {
-                setPlayerColorMode(m);
-                if (masterToken) send({ type: 'SET_BOARD_THEME', theme: playerTheme, colorMode: m, masterToken });
-              }}
+              onChangeTheme={setPlayerTheme}
+              onChangeColorMode={setPlayerColorMode}
             />
           </div>
+
+          {state && masterToken && (
+            <div className="space-y-2 border-b pb-4" style={{ borderColor: 'var(--border)' }}>
+              <span className="text-xs font-bold uppercase tracking-wider opacity-70">Tema Tabellone TV</span>
+              <ThemeSwitcher
+                theme={state.boardTheme}
+                colorMode={state.boardColorMode}
+                onChangeTheme={(t) => send({ type: 'SET_BOARD_THEME', theme: t, colorMode: state.boardColorMode, masterToken })}
+                onChangeColorMode={(m) => send({ type: 'SET_BOARD_THEME', theme: state.boardTheme, colorMode: m, masterToken })}
+              />
+            </div>
+          )}
 
           <button
             onClick={() => { setMenuOpen(false); setScreen('home'); }}
@@ -768,13 +946,13 @@ export default function App() {
         </button>
       </header>
 
-      {/* Ultimi 3 numeri compatti */}
-      {state && (
+      {/* Ultimi N numeri compatti (0 = nascosto) */}
+      {state && lastNumbersCount > 0 && (
         <div className="t-card flex items-center justify-between px-4 py-2.5">
-          <span className="text-xs font-bold uppercase opacity-70">Ultimi 3 usciti</span>
-          <div className="flex gap-2">
-            {lastThree.length === 0 && <span className="text-xs opacity-50">—</span>}
-            {lastThree.map((n, i) => (
+          <span className="text-xs font-bold uppercase opacity-70">Ultimi {lastNumbersCount} usciti</span>
+          <div className="flex gap-1.5">
+            {lastDrawnDisplay.length === 0 && <span className="text-xs opacity-50">—</span>}
+            {lastDrawnDisplay.map((n, i) => (
               <span
                 key={`${n}-${i}`}
                 className="t-display flex h-9 w-9 items-center justify-center rounded-full text-base font-bold"
@@ -842,29 +1020,35 @@ export default function App() {
                 ) : (
                   <div className="flex items-center gap-2">
                     <h3 className="t-display text-xl font-bold">{player.name}</h3>
-                    <button
-                      onClick={() => { setEditingPlayerId(player.id); setEditingPlayerName(player.name); }}
-                      className="opacity-50 hover:opacity-100"
-                      title="Cambia nome"
-                    >
-                      <Pencil size={14} />
-                    </button>
-                    <button
-                      onClick={() => deletePlayer(player.id, player.name)}
-                      className="opacity-50 hover:opacity-100"
-                      title="Elimina giocatore"
-                    >
-                      <Trash2 size={14} />
-                    </button>
+                    {!editsLocked && (
+                      <>
+                        <button
+                          onClick={() => { setEditingPlayerId(player.id); setEditingPlayerName(player.name); }}
+                          className="opacity-50 hover:opacity-100"
+                          title="Cambia nome"
+                        >
+                          <Pencil size={14} />
+                        </button>
+                        <button
+                          onClick={() => deletePlayer(player.id, player.name)}
+                          className="opacity-50 hover:opacity-100"
+                          title="Elimina giocatore"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </>
+                    )}
                   </div>
                 )}
 
-                <button
-                  onClick={() => setAddingCardFor(player.id)}
-                  className="t-btn-secondary flex items-center gap-1 px-2.5 py-1.5 text-xs"
-                >
-                  <Plus size={14} /> Cartella
-                </button>
+                {!editsLocked && (
+                  <button
+                    onClick={() => setAddingCardFor(player.id)}
+                    className="t-btn-secondary flex items-center gap-1 px-2.5 py-1.5 text-xs"
+                  >
+                    <Plus size={14} /> Cartella
+                  </button>
+                )}
               </div>
 
               {addingCardFor === player.id && (
@@ -882,7 +1066,7 @@ export default function App() {
               {/* Cartelle impilate (Accordion) */}
               <div className="space-y-2">
                 {player.cards.map((card) => {
-                  const isOpen = openCardId === card.id;
+                  const isOpen = openCardIds.includes(card.id);
                   const drawnSet = state ? new Set(state.drawnNumbers) : new Set<number>();
                   const { cardLocked, lockedRows } = state
                     ? getLockedStatus(card.id, state)
@@ -903,7 +1087,7 @@ export default function App() {
                       {/* Testata cliccabile della cartella */}
                       <button
                         type="button"
-                        onClick={() => setOpenCardId(isOpen ? null : card.id)}
+                        onClick={() => handleToggleCard(card.id)}
                         className="flex w-full items-center justify-between px-3 py-2.5 text-left"
                       >
                         <div className="flex items-center gap-2">
@@ -950,14 +1134,16 @@ export default function App() {
                               </div>
                             ))}
                           </div>
-                          <div className="flex justify-end">
-                            <button
-                              onClick={() => removeCard(player.id, card.id)}
-                              className="text-[11px] font-semibold opacity-60 hover:opacity-100"
-                            >
-                              Elimina cartella
-                            </button>
-                          </div>
+                          {!editsLocked && (
+                            <div className="flex justify-end">
+                              <button
+                                onClick={() => removeCard(player.id, card.id)}
+                                className="text-[11px] font-semibold opacity-60 hover:opacity-100"
+                              >
+                                Elimina cartella
+                              </button>
+                            </div>
+                          )}
                         </div>
                       )}
 
@@ -991,7 +1177,7 @@ export default function App() {
           ))}
 
           {/* Sezione compatta per aggiungere un altro giocatore */}
-          {showAddPlayerInput ? (
+          {!editsLocked && (showAddPlayerInput ? (
             <div className="t-card flex gap-2 p-3">
               <input
                 type="text"
@@ -1017,7 +1203,7 @@ export default function App() {
             >
               <UserPlus size={14} /> Aggiungi un altro nome
             </button>
-          )}
+          ))}
         </>
       )}
 
@@ -1029,6 +1215,64 @@ export default function App() {
         >
           <Grid3X3 size={16} /> Vedi Tabellone Completo
         </button>
+
+        {/* Flag blocco modifiche */}
+        <div className="space-y-2 border-t pt-4" style={{ borderColor: 'var(--border)' }}>
+          <span className="text-xs font-bold uppercase tracking-wider opacity-70">Sicurezza</span>
+          <button
+            onClick={() => setEditsLocked((v) => !v)}
+            className="t-btn-secondary flex w-full items-center justify-between px-3 py-2.5 text-xs"
+          >
+            <span className="flex items-center gap-2">
+              {editsLocked ? <Lock size={14} /> : <Unlock size={14} />}
+              {editsLocked ? 'Modifiche bloccate' : 'Modifiche abilitate'}
+            </span>
+            <span className="font-bold" style={{ color: editsLocked ? 'var(--accent)' : 'var(--highlight)' }}>
+              {editsLocked ? 'Sblocca' : 'Blocca'}
+            </span>
+          </button>
+          <p className="text-[10px] opacity-65">
+            Si blocca in automatico all'uscita del 1° numero per evitare errori accidentali.
+          </p>
+        </div>
+
+        {/* Quantità ultimi numeri usciti (0 - 5) */}
+        <div className="space-y-2 border-t pt-4" style={{ borderColor: 'var(--border)' }}>
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold uppercase tracking-wider opacity-70">Ultimi numeri visibili</span>
+            <span className="text-xs font-bold">{lastNumbersCount === 0 ? 'Nascosto' : lastNumbersCount}</span>
+          </div>
+          <div className="grid grid-cols-6 gap-1">
+            {[0, 1, 2, 3, 4, 5].map((cnt) => (
+              <button
+                key={cnt}
+                onClick={() => setLastNumbersCount(cnt)}
+                className="rounded border py-1.5 text-xs font-bold"
+                style={{
+                  borderColor: 'var(--border)',
+                  backgroundColor: lastNumbersCount === cnt ? 'var(--accent)' : 'var(--surface-alt)',
+                  color: lastNumbersCount === cnt ? 'var(--accent-text)' : 'var(--text)',
+                }}
+              >
+                {cnt}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Comportamento apertura cartelle */}
+        <div className="space-y-2 border-t pt-4" style={{ borderColor: 'var(--border)' }}>
+          <span className="text-xs font-bold uppercase tracking-wider opacity-70">Cartelle</span>
+          <button
+            onClick={() => setAutoCollapseCards((v) => !v)}
+            className="t-btn-secondary flex w-full items-center justify-between px-3 py-2 text-xs"
+          >
+            <span>Chiudi le altre all'apertura</span>
+            <span className="font-bold" style={{ color: autoCollapseCards ? 'var(--highlight)' : 'var(--text-muted)' }}>
+              {autoCollapseCards ? 'SÌ' : 'NO'}
+            </span>
+          </button>
+        </div>
 
         <div className="border-t pt-4" style={{ borderColor: 'var(--border)' }}>
           <ThemeSwitcher
