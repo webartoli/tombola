@@ -84,6 +84,7 @@ export class GameRoom {
         lockMode: body.lockMode || 'RIGHE',
         boardTheme: body.boardTheme || 'nonna',
         boardColorMode: body.boardColorMode || 'dark',
+        tvShowJoinQr: false,
         claims: [],
         winners: [],
         awardedPrizes: [],
@@ -170,6 +171,9 @@ export class GameRoom {
         cardLabel: String(msg.cardLabel || 'Schedina'),
         prize: msg.prize as PrizeType,
         rowIndex: typeof msg.rowIndex === 'number' ? msg.rowIndex : null,
+        numbers: Array.isArray(msg.numbers)
+          ? msg.numbers.map((n: any) => Number(n)).filter((n: number) => n >= 1 && n <= 90).slice(0, 15)
+          : undefined,
         clientId: String(msg.clientId || ''),
         createdAt: Date.now(),
       };
@@ -260,6 +264,13 @@ export class GameRoom {
         break;
       }
 
+      case 'SET_TV_JOIN_QR': {
+        game.tvShowJoinQr = Boolean(msg.show);
+        await this.saveGameState(game);
+        this.broadcast({ type: 'STATE_SYNC', state: game });
+        break;
+      }
+
       case 'APPROVE_CLAIMS': {
         const claimIds = (msg.claimIds || []) as string[];
         const selected = game.claims.filter((c) => claimIds.includes(c.id));
@@ -273,6 +284,7 @@ export class GameRoom {
             cardLabel: c.cardLabel,
             rowIndex: c.rowIndex,
           })),
+          numbers: selected.flatMap((c) => c.numbers || []).filter((n, i, all) => all.indexOf(n) === i),
           drawnCount: game.drawnNumbers.length,
           confirmedAt: Date.now(),
         };
@@ -338,6 +350,7 @@ export class GameRoom {
         game.claims = [];
         game.winners = [];
         game.awardedPrizes = [];
+        game.tvShowJoinQr = false;
         await this.saveGameState(game);
         this.broadcast({ type: 'STATE_SYNC', state: game });
         break;

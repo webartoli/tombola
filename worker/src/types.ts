@@ -10,6 +10,7 @@ export interface ClaimRequest {
   cardLabel: string;
   prize: PrizeType;
   rowIndex: number | null;
+  numbers?: number[];
   clientId: string;
   createdAt: number;
 }
@@ -35,6 +36,7 @@ export interface GameState {
   lockMode: LockMode;
   boardTheme: ThemeId;
   boardColorMode: ColorMode;
+  tvShowJoinQr: boolean;
   claims: ClaimRequest[];
   winners: WinnerRecord[];
   awardedPrizes: PrizeType[];
