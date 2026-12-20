@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
   ChevronDown,
@@ -127,8 +127,12 @@ export default function App() {
   const [manualClaimNumbers, setManualClaimNumbers] = useState<number[]>([]);
   const [manualClaimError, setManualClaimError] = useState<string | null>(null);
   const [showJoinQr, setShowJoinQr] = useState<boolean>(false);
+  const [showMasterPortraitBoard, setShowMasterPortraitBoard] = useState<boolean>(false);
+  const [showPlayerPortraitBoard, setShowPlayerPortraitBoard] = useState<boolean>(false);
   const [selectedClaims, setSelectedClaims] = useState<string[]>([]);
   const [toast, setToast] = useState<string | null>(null);
+  const lastPrizeRef = useRef<PrizeType | null>(null);
+  const lastWinnersCountRef = useRef<number>(0);
 
   const { state, connected, send } = useGameSocket(roomName);
   const wakeLockActive = useWakeLock(Boolean(roomName || screen === 'tv'));
@@ -157,6 +161,38 @@ export default function App() {
       setAutoLockedOnce(true);
     }
   }, [screen, state?.drawnNumbers.length, autoLockedOnce]);
+
+  // Se il Master assegna un premio (o cambia premio), interrompe qualsiasi verifica in corso e riprende il gioco
+  useEffect(() => {
+    if (!state) return;
+    const winnerAdded = state.winners.length > lastWinnersCountRef.current;
+    const prizeChanged = lastPrizeRef.current !== null && state.currentPrize !== lastPrizeRef.current;
+
+    if (winnerAdded || prizeChanged) {
+      const wasVerifying = verifyMode || Boolean(manualClaimPlayer);
+      if (verifyMode) {
+        setVerifyMode(false);
+        setVerifyNumbers([]);
+        setVerifyPlayerName('');
+      }
+      if (manualClaimPlayer) {
+        setManualClaimPlayer(null);
+        setManualClaimNumbers([]);
+        setManualClaimError(null);
+      }
+      setSelectedClaims([]);
+      if (wasVerifying || winnerAdded) {
+        showToast(
+          winnerAdded
+            ? `Premio assegnato! Si passa a ${state.currentPrize}.`
+            : `Si gioca per ${state.currentPrize}.`
+        );
+      }
+    }
+
+    lastPrizeRef.current = state.currentPrize;
+    lastWinnersCountRef.current = state.winners.length;
+  }, [state?.currentPrize, state?.winners.length]);
 
   const activeTheme = screen === 'tv' && state ? state.boardTheme : playerTheme;
   const activeColorMode = screen === 'tv' && state ? state.boardColorMode : playerColorMode;
@@ -633,9 +669,9 @@ export default function App() {
           <Board drawnNumbers={state.drawnNumbers} fullHeight />
         </div>
 
-        {/* Sidecar destra */}
-        <aside className="t-card t-tv-sidebar flex flex-col justify-between p-5">
-          <div className="space-y-4">
+        {/* Sidecar destra (nessuna scrollbar) */}
+        <aside className="t-card t-tv-sidebar flex flex-col justify-between p-4">
+          <div className="space-y-3 min-h-0">
             <div>
               <p className="text-[11px] font-bold uppercase tracking-widest opacity-60">Partita</p>
               <h1 className="t-display truncate text-2xl font-bold">{state.roomName}</h1>
@@ -646,14 +682,14 @@ export default function App() {
               <p className="t-display text-3xl font-bold">{state.currentPrize}</p>
             </div>
 
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <p className="text-[11px] font-bold uppercase tracking-widest opacity-60">Ultimi 3 usciti</p>
               <div className="flex justify-center">
                 {lastThreeTv.length === 0 && <span className="opacity-40 text-sm">—</span>}
                 {lastThreeTv.map((n, i) => (
                   <div
                     key={`${n}-${i}`}
-                    className={`t-display t-tv-ball ${i === 0 ? 't-tv-ball-latest' : ''} flex h-16 w-16 items-center justify-center rounded-full text-3xl font-bold shadow`}
+                    className={`t-display t-tv-ball ${i === 0 ? 't-tv-ball-latest' : ''} flex h-14 w-14 items-center justify-center rounded-full text-2xl font-bold shadow`}
                   >
                     {n}
                   </div>
@@ -662,12 +698,12 @@ export default function App() {
             </div>
 
             {state.winners.length > 0 && (
-              <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+              <div className="space-y-1.5">
                 <p className="text-[11px] font-bold uppercase tracking-widest opacity-60">Albo vincite</p>
                 {state.winners.map((rec, idx) => (
                   <div
                     key={`${rec.prize}-${idx}`}
-                    className="t-tv-winner text-xs space-y-1"
+                    className="t-tv-winner text-xs space-y-0.5"
                   >
                     <div className="t-tv-winner-title flex items-center justify-between font-bold">
                       <span className="flex items-center gap-1"><Trophy size={12} /> {rec.prize}</span>
@@ -721,12 +757,12 @@ export default function App() {
   // ==================== 4. MASTER VIEW (VIEWPORT FIT) ====================
   if (screen === 'master') {
     return (
-      <div className="t-screen-full mx-auto flex max-w-lg flex-col overflow-hidden p-3 gap-2">
+      <div className="t-screen-full mx-auto flex max-w-lg md:max-w-3xl lg:max-w-[1440px] flex-col overflow-hidden p-3 gap-2">
         {/* Header compatto con Burger Button */}
         <header className="t-card flex items-center justify-between px-3 py-2 shrink-0">
           <div className="min-w-0">
-            <h1 className="t-display truncate text-base font-bold">{state?.roomName || roomName}</h1>
-            <p className="text-[10px] opacity-65">
+            <h1 className="t-display truncate text-base md:text-lg font-bold">{state?.roomName || roomName}</h1>
+            <p className="text-[10px] md:text-xs opacity-65">
               {connected ? '● Live' : '○ Offline'} • Estratti: {state?.drawnNumbers.length || 0}/90
             </p>
           </div>
@@ -743,224 +779,287 @@ export default function App() {
               <CheckCircle2 size={14} />
               {verifyMode ? 'Esci verifica' : 'Verifica'}
             </button>
-            {/* Switch Tastierino / Tabellone */}
+            {/* Switch Tastierino / Tabellone su mobile */}
             {!verifyMode && (
               <button
                 onClick={() => setMasterInputMode((m) => (m === 'keypad' ? 'board' : 'keypad'))}
-                className="t-btn-secondary flex items-center gap-1 px-2.5 py-1.5 text-xs"
+                className="t-btn-secondary flex md:hidden items-center gap-1 px-2.5 py-1.5 text-xs"
               >
                 {masterInputMode === 'keypad' ? <Grid3X3 size={14} /> : <Hash size={14} />}
                 {masterInputMode === 'keypad' ? 'Tabellone' : 'Tastierino'}
               </button>
             )}
+            {/* Toggle Tabellone collassabile su iPad verticale */}
+            <button
+              onClick={() => setShowMasterPortraitBoard((v) => !v)}
+              className="t-btn-secondary hidden md:flex lg:hidden items-center gap-1 px-2.5 py-1.5 text-xs"
+            >
+              <Grid3X3 size={14} />
+              {showMasterPortraitBoard ? 'Nascondi tabellone' : 'Mostra tabellone'}
+            </button>
             <button onClick={() => setMenuOpen(true)} className="t-btn-secondary p-2" aria-label="Menu">
               <Menu size={18} />
             </button>
           </div>
         </header>
 
-        {/* Selettore premio in palio ben evidente con Avanti/Indietro */}
+        {/* Corpo responsive: Cabina di regia su iPad landscape (Tabellone sx + Comandi dx) */}
         {state && masterToken && (
-          <div
-            className="t-card flex items-center justify-between px-2 py-2 shrink-0"
-            style={{ backgroundColor: 'var(--highlight)', color: 'var(--highlight-text)' }}
-          >
-            <button
-              onClick={() => stepPrize(-1)}
-              disabled={state.currentPrize === 'AMBO'}
-              className="rounded p-1.5 hover:bg-black/10 disabled:opacity-30"
-              aria-label="Premio precedente"
+          <div className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-[1.65fr_1fr] gap-2.5 overflow-hidden">
+            {/* Colonna Tabellone: sempre visibile su iPad landscape, collassabile su iPad portrait */}
+            <div
+              className={`t-card p-2.5 overflow-hidden min-h-0 ${
+                showMasterPortraitBoard ? 'hidden md:block md:h-[42%] lg:h-full' : 'hidden lg:block lg:h-full'
+              }`}
             >
-              <ChevronLeft size={24} />
-            </button>
-            <div className="text-center">
-              <span className="block text-[10px] font-bold uppercase tracking-widest opacity-80">In palio ora</span>
-              <span className="t-display text-2xl font-bold leading-tight">{state.currentPrize}</span>
+              <Board
+                drawnNumbers={state.drawnNumbers}
+                interactive
+                fullHeight
+                onToggleNumber={(n) => {
+                  if (state.drawnNumbers.includes(n)) {
+                    send({ type: 'RECTIFY_NUMBER', oldNumber: n, newNumber: 0, masterToken });
+                  } else {
+                    send({ type: 'DRAW_NUMBER', number: n, masterToken });
+                  }
+                }}
+              />
             </div>
-            <button
-              onClick={() => stepPrize(1)}
-              disabled={state.currentPrize === 'TOMBOLA'}
-              className="rounded p-1.5 hover:bg-black/10 disabled:opacity-30"
-              aria-label="Premio successivo"
-            >
-              <ChevronRight size={24} />
-            </button>
-          </div>
-        )}
 
-        {/* Feedback ultimi 3 numeri estratti (compatto) */}
-        {state && masterToken && (
-          <div className="t-card flex shrink-0 items-center justify-between px-3 py-1.5">
-            <span className="text-[10px] font-bold uppercase tracking-wider opacity-65">Ultimi 3</span>
-            <div className="flex items-center gap-1.5">
-              {lastThreeTv.length === 0 ? (
-                <span className="text-xs opacity-40">—</span>
-              ) : (
-                lastThreeTv.map((n, i) => (
-                  <span
-                    key={`${n}-${i}`}
-                    className="t-display flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold"
-                    style={{
-                      backgroundColor: i === 0 ? 'var(--accent)' : 'var(--surface-alt)',
-                      color: i === 0 ? 'var(--accent-text)' : 'var(--text)',
-                      border: '1px solid var(--border)',
-                    }}
-                  >
-                    {n}
-                  </span>
-                ))
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* Alert richieste "Urla!" */}
-        {state && masterToken && state.claims.length > 0 && (
-          <div className="t-card shrink-0 space-y-2 p-2.5" style={{ borderColor: 'var(--accent)' }}>
-            <div className="flex items-center gap-1.5 text-xs font-bold" style={{ color: 'var(--accent)' }}>
-              <Bell size={14} /> {state.claims.length} richieste di vincita!
-            </div>
-            <div className="max-h-24 space-y-1 overflow-y-auto">
-              {state.claims.map((c) => (
-                <div key={c.id} className="flex items-center justify-between rounded border px-2 py-1 text-xs" style={{ borderColor: 'var(--border)' }}>
-                  <label className="flex cursor-pointer items-center gap-1.5">
-                    <input
-                      type="checkbox"
-                      checked={selectedClaims.includes(c.id)}
-                      onChange={(e) =>
-                        setSelectedClaims((prev) =>
-                          e.target.checked ? [...prev, c.id] : prev.filter((id) => id !== c.id)
-                        )
-                      }
-                    />
-                    <span><strong>{c.playerName}</strong> ({c.cardLabel}) – {c.prize}</span>
-                  </label>
+            {/* Colonna Comandi: Premio, Ultimi 3, Alert Urla!, Tastierino / Verifica */}
+            <div className="flex-1 min-h-0 flex flex-col gap-2 overflow-hidden">
+              {/* Premio + Ultimi 3 (affiancati su iPad portrait) */}
+              <div className="flex flex-col md:flex-row lg:flex-col gap-2 shrink-0">
+                <div
+                  className="t-card flex flex-1 items-center justify-between px-2 py-2 shrink-0"
+                  style={{ backgroundColor: 'var(--highlight)', color: 'var(--highlight-text)' }}
+                >
                   <button
-                    onClick={() => send({ type: 'REJECT_CLAIM', claimId: c.id, masterToken })}
-                    className="font-bold opacity-60 hover:opacity-100"
+                    onClick={() => stepPrize(-1)}
+                    disabled={state.currentPrize === 'AMBO'}
+                    className="rounded p-1.5 hover:bg-black/10 disabled:opacity-30"
+                    aria-label="Premio precedente"
                   >
-                    <X size={14} />
+                    <ChevronLeft size={24} />
+                  </button>
+                  <div className="text-center">
+                    <span className="block text-[10px] font-bold uppercase tracking-widest opacity-80">In palio ora</span>
+                    <span className="t-display text-2xl font-bold leading-tight">{state.currentPrize}</span>
+                  </div>
+                  <button
+                    onClick={() => stepPrize(1)}
+                    disabled={state.currentPrize === 'TOMBOLA'}
+                    className="rounded p-1.5 hover:bg-black/10 disabled:opacity-30"
+                    aria-label="Premio successivo"
+                  >
+                    <ChevronRight size={24} />
                   </button>
                 </div>
-              ))}
-            </div>
-            <button
-              disabled={selectedClaims.length === 0}
-              onClick={() => {
-                send({ type: 'APPROVE_CLAIMS', claimIds: selectedClaims, masterToken });
-                setSelectedClaims([]);
-              }}
-              className="t-btn-primary w-full py-1.5 text-xs disabled:opacity-40"
-            >
-              Assegna a selezionati ({selectedClaims.length})
-            </button>
-          </div>
-        )}
 
-        {/* Area principale: Verifica Vincita, Tastierino o Tabellone */}
-        {state && masterToken && (
-          <div className="flex-1 min-h-0 flex flex-col gap-2">
-            {verifyMode ? (
-              <>
-                <div className="t-card p-3 space-y-2 shrink-0" style={{ borderColor: 'var(--highlight)' }}>
-                  <div className="flex items-center justify-between text-xs font-bold">
-                    <span style={{ color: 'var(--highlight)' }}>
-                      Verifica {state.currentPrize} ({verifyNumbers.length}/{verifyRequiredCount} numeri)
-                    </span>
-                    {verifyNumbers.length > 0 && (
-                      <button onClick={() => setVerifyNumbers([])} className="opacity-60 hover:opacity-100">
-                        Svuota
-                      </button>
+                {/* Feedback ultimi 3 numeri estratti (compatto) */}
+                <div className="t-card flex shrink-0 items-center justify-between px-3 py-1.5 md:min-w-[200px] lg:min-w-0">
+                  <span className="text-[10px] font-bold uppercase tracking-wider opacity-65 mr-2">Ultimi 3</span>
+                  <div className="flex items-center gap-1.5">
+                    {lastThreeTv.length === 0 ? (
+                      <span className="text-xs opacity-40">—</span>
+                    ) : (
+                      lastThreeTv.map((n, i) => (
+                        <span
+                          key={`${n}-${i}`}
+                          className="t-display flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold"
+                          style={{
+                            backgroundColor: i === 0 ? 'var(--accent)' : 'var(--surface-alt)',
+                            color: i === 0 ? 'var(--accent-text)' : 'var(--text)',
+                            border: '1px solid var(--border)',
+                          }}
+                        >
+                          {n}
+                        </span>
+                      ))
                     )}
                   </div>
-                  <div className="flex flex-wrap gap-1.5 min-h-[28px]">
-                    {verifyNumbers.length === 0 && (
-                      <span className="text-[11px] opacity-60">Inserisci col tastierino i numeri dichiarati...</span>
-                    )}
-                    {verifyNumbers.map((num) => (
-                      <button
-                        key={num}
-                        onClick={() => setVerifyNumbers((prev) => prev.filter((x) => x !== num))}
-                        className="t-display flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-bold"
-                        style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
-                      >
-                        {num} <X size={10} />
-                      </button>
+                </div>
+              </div>
+
+              {/* Alert richieste "Urla!" */}
+              {state.claims.length > 0 && (
+                <div className="t-card shrink-0 space-y-2 p-2.5" style={{ borderColor: 'var(--accent)' }}>
+                  <div className="flex items-center gap-1.5 text-xs font-bold" style={{ color: 'var(--accent)' }}>
+                    <Bell size={14} /> {state.claims.length} richieste di vincita!
+                  </div>
+                  <div className="max-h-28 space-y-1 overflow-y-auto">
+                    {state.claims.map((c) => (
+                      <div key={c.id} className="flex items-center justify-between gap-2 rounded border px-2 py-1.5 text-xs" style={{ borderColor: 'var(--border)' }}>
+                        <label className="flex cursor-pointer items-center gap-1.5 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={selectedClaims.includes(c.id)}
+                            onChange={(e) =>
+                              setSelectedClaims((prev) =>
+                                e.target.checked ? [...prev, c.id] : prev.filter((id) => id !== c.id)
+                              )
+                            }
+                          />
+                          <span className="truncate">
+                            <strong>{c.playerName}</strong> ({c.cardLabel}) – {c.prize}
+                          </span>
+                        </label>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setVerifyMode(true);
+                              setVerifyPlayerName(c.playerName);
+                              const m = c.cardLabel.match(/Verifica:\s*([\d,\s]+)/i);
+                              if (m) {
+                                const parsed = m[1]
+                                  .split(',')
+                                  .map((x) => parseInt(x.trim(), 10))
+                                  .filter((n) => !Number.isNaN(n) && n >= 1 && n <= 90 && state.drawnNumbers.includes(n));
+                                setVerifyNumbers(Array.from(new Set(parsed)).slice(0, verifyRequiredCount));
+                              } else {
+                                setVerifyNumbers([]);
+                              }
+                            }}
+                            className="t-btn-secondary px-2 py-0.5 text-[10px]"
+                            title="Verifica vincita"
+                          >
+                            Verifica
+                          </button>
+                          <button
+                            onClick={() => send({ type: 'REJECT_CLAIM', claimId: c.id, masterToken })}
+                            className="font-bold opacity-60 hover:opacity-100 p-0.5"
+                            title="Rifiuta richiesta"
+                          >
+                            <X size={14} />
+                          </button>
+                        </div>
+                      </div>
                     ))}
                   </div>
-                  <div className="flex gap-2 pt-1">
-                    <input
-                      type="text"
-                      value={verifyPlayerName}
-                      onChange={(e) => setVerifyPlayerName(e.target.value)}
-                      placeholder="Nome vincitore (opzionale)"
-                      className="flex-1 rounded border px-2.5 py-1.5 text-xs"
-                      style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface-alt)', color: 'var(--text)' }}
-                    />
-                    <button
-                      disabled={verifyNumbers.length !== verifyRequiredCount}
-                      onClick={() => {
-                        send({
-                          type: 'RECORD_VERIFIED_WIN',
-                          prize: state.currentPrize,
-                          numbers: verifyNumbers,
-                          playerName: verifyPlayerName.trim(),
-                          masterToken,
-                        });
-                        setVerifyNumbers([]);
-                        setVerifyPlayerName('');
-                        setVerifyMode(false);
-                        showToast(`Vincita ${state.currentPrize} pubblicata sulla TV!`);
-                      }}
-                      className="t-btn-primary px-3 py-1.5 text-xs disabled:opacity-40"
-                      style={{ backgroundColor: 'var(--highlight)', color: 'var(--highlight-text)' }}
-                    >
-                      Conferma
-                    </button>
-                  </div>
-                </div>
-                <div className="flex-1 min-h-0">
-                  <NumberKeypad
-                    drawnNumbers={[]}
-                    onSubmitNumber={(n) => {
-                      if (!state.drawnNumbers.includes(n)) {
-                        showToast(`Il ${n} NON è ancora uscito!`);
-                        return;
-                      }
-                      if (verifyNumbers.includes(n)) {
-                        showToast(`Il ${n} è già nella verifica.`);
-                        return;
-                      }
-                      if (verifyNumbers.length >= verifyRequiredCount) {
-                        showToast(`Hai già inserito ${verifyRequiredCount} numeri per ${state.currentPrize}.`);
-                        return;
-                      }
-                      setVerifyNumbers((prev) => [...prev, n]);
+                  <button
+                    disabled={selectedClaims.length === 0}
+                    onClick={() => {
+                      send({ type: 'APPROVE_CLAIMS', claimIds: selectedClaims, masterToken });
+                      setSelectedClaims([]);
                     }}
-                  />
+                    className="t-btn-primary w-full py-1.5 text-xs disabled:opacity-40"
+                  >
+                    Assegna a selezionati ({selectedClaims.length})
+                  </button>
                 </div>
-              </>
-            ) : masterInputMode === 'keypad' ? (
-              <NumberKeypad
-                drawnNumbers={state.drawnNumbers}
-                onSubmitNumber={(n) => send({ type: 'DRAW_NUMBER', number: n, masterToken })}
-              />
-            ) : (
-              <div className="t-card h-full p-2 overflow-hidden">
-                <Board
-                  drawnNumbers={state.drawnNumbers}
-                  interactive
-                  fullHeight
-                  onToggleNumber={(n) => {
-                    if (state.drawnNumbers.includes(n)) {
-                      send({ type: 'RECTIFY_NUMBER', oldNumber: n, newNumber: 0, masterToken });
-                    } else {
-                      send({ type: 'DRAW_NUMBER', number: n, masterToken });
-                    }
-                  }}
-                />
+              )}
+
+              {/* Area principale: Verifica Vincita, Tastierino o Tabellone (mobile) */}
+              <div className="flex-1 min-h-0 flex flex-col gap-2">
+                {verifyMode ? (
+                  <>
+                    <div className="t-card p-3 space-y-2 shrink-0" style={{ borderColor: 'var(--highlight)' }}>
+                      <div className="flex items-center justify-between text-xs font-bold">
+                        <span style={{ color: 'var(--highlight)' }}>
+                          Verifica {state.currentPrize} ({verifyNumbers.length}/{verifyRequiredCount} numeri)
+                        </span>
+                        {verifyNumbers.length > 0 && (
+                          <button onClick={() => setVerifyNumbers([])} className="opacity-60 hover:opacity-100">
+                            Svuota
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5 min-h-[28px]">
+                        {verifyNumbers.length === 0 && (
+                          <span className="text-[11px] opacity-60">Inserisci col tastierino i numeri dichiarati...</span>
+                        )}
+                        {verifyNumbers.map((num) => (
+                          <button
+                            key={num}
+                            onClick={() => setVerifyNumbers((prev) => prev.filter((x) => x !== num))}
+                            className="t-display flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-bold"
+                            style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
+                          >
+                            {num} <X size={10} />
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex gap-2 pt-1">
+                        <input
+                          type="text"
+                          value={verifyPlayerName}
+                          onChange={(e) => setVerifyPlayerName(e.target.value)}
+                          placeholder="Nome vincitore (opzionale)"
+                          className="flex-1 rounded border px-2.5 py-1.5 text-xs"
+                          style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface-alt)', color: 'var(--text)' }}
+                        />
+                        <button
+                          disabled={verifyNumbers.length !== verifyRequiredCount}
+                          onClick={() => {
+                            send({
+                              type: 'RECORD_VERIFIED_WIN',
+                              prize: state.currentPrize,
+                              numbers: verifyNumbers,
+                              playerName: verifyPlayerName.trim(),
+                              masterToken,
+                            });
+                            setVerifyNumbers([]);
+                            setVerifyPlayerName('');
+                            setVerifyMode(false);
+                            showToast(`Vincita ${state.currentPrize} pubblicata sulla TV!`);
+                          }}
+                          className="t-btn-primary px-3 py-1.5 text-xs disabled:opacity-40"
+                          style={{ backgroundColor: 'var(--highlight)', color: 'var(--highlight-text)' }}
+                        >
+                          Conferma
+                        </button>
+                      </div>
+                    </div>
+                    <div className="flex-1 min-h-0">
+                      <NumberKeypad
+                        drawnNumbers={[]}
+                        onSubmitNumber={(n) => {
+                          if (!state.drawnNumbers.includes(n)) {
+                            showToast(`Il ${n} NON è ancora uscito!`);
+                            return;
+                          }
+                          if (verifyNumbers.includes(n)) {
+                            showToast(`Il ${n} è già nella verifica.`);
+                            return;
+                          }
+                          if (verifyNumbers.length >= verifyRequiredCount) {
+                            showToast(`Hai già inserito ${verifyRequiredCount} numeri per ${state.currentPrize}.`);
+                            return;
+                          }
+                          setVerifyNumbers((prev) => [...prev, n]);
+                        }}
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className={masterInputMode === 'keypad' ? 'h-full' : 'hidden md:block h-full'}>
+                      <NumberKeypad
+                        drawnNumbers={state.drawnNumbers}
+                        onSubmitNumber={(n) => send({ type: 'DRAW_NUMBER', number: n, masterToken })}
+                      />
+                    </div>
+                    {masterInputMode === 'board' && (
+                      <div className="t-card h-full p-2 overflow-hidden md:hidden">
+                        <Board
+                          drawnNumbers={state.drawnNumbers}
+                          interactive
+                          fullHeight
+                          onToggleNumber={(n) => {
+                            if (state.drawnNumbers.includes(n)) {
+                              send({ type: 'RECTIFY_NUMBER', oldNumber: n, newNumber: 0, masterToken });
+                            } else {
+                              send({ type: 'DRAW_NUMBER', number: n, masterToken });
+                            }
+                          }}
+                        />
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
-            )}
+            </div>
           </div>
         )}
 
@@ -1153,45 +1252,65 @@ export default function App() {
     );
   }
 
-  // ==================== 5. PLAYER VIEW (SMARTPHONE UX) ====================
+  // ==================== 5. PLAYER VIEW (MOBILE + IPAD RESPONSIVE) ====================
   return (
-    <div className="mx-auto max-w-lg space-y-4 p-4 pb-20">
-      {/* Header pulito con Burger */}
-      <header className="t-card flex items-center justify-between px-3.5 py-2.5">
-        <div className="min-w-0">
-          <h1 className="t-display truncate text-lg font-bold">{state?.roomName || roomName}</h1>
-          <p className="text-[11px] opacity-70">
-            In palio: <strong style={{ color: 'var(--accent)' }}>{state?.currentPrize || '...'}</strong> •{' '}
-            {connected ? 'Live' : 'Offline'}
-          </p>
-        </div>
-        <button onClick={() => setMenuOpen(true)} className="t-btn-secondary p-2" aria-label="Menu">
-          <Menu size={18} />
-        </button>
-      </header>
-
-      {/* Ultimi N numeri compatti (0 = nascosto) */}
-      {state && lastNumbersCount > 0 && (
-        <div className="t-card flex items-center justify-between px-4 py-2.5">
-          <span className="text-xs font-bold uppercase opacity-70">Ultimi {lastNumbersCount} usciti</span>
-          <div className="flex gap-1.5">
-            {lastDrawnDisplay.length === 0 && <span className="text-xs opacity-50">—</span>}
-            {lastDrawnDisplay.map((n, i) => (
-              <span
-                key={`${n}-${i}`}
-                className="t-display flex h-9 w-9 items-center justify-center rounded-full text-base font-bold"
-                style={{
-                  backgroundColor: i === 0 ? 'var(--accent)' : 'var(--surface-alt)',
-                  color: i === 0 ? 'var(--accent-text)' : 'var(--text)',
-                  border: '1.5px solid var(--border)',
-                }}
+    <div className="t-player-shell mx-auto max-w-lg md:max-w-3xl lg:max-w-[1440px] p-4 lg:p-3 pb-20 lg:pb-3">
+      <div className="lg:grid lg:grid-cols-2 lg:gap-4 lg:flex-1 lg:min-h-0 space-y-4 lg:space-y-0">
+        {/* Colonna Sinistra: Header, Ultimi N (mobile/portrait), Tabellone collassabile (iPad portrait), Profili & Cartelle */}
+        <div className="space-y-4 lg:overflow-y-auto lg:pr-1">
+          {/* Header pulito con Burger */}
+          <header className="t-card flex items-center justify-between px-3.5 py-2.5">
+            <div className="min-w-0">
+              <h1 className="t-display truncate text-lg font-bold">{state?.roomName || roomName}</h1>
+              <p className="text-[11px] opacity-70">
+                In palio: <strong style={{ color: 'var(--accent)' }}>{state?.currentPrize || '...'}</strong> •{' '}
+                {connected ? 'Live' : 'Offline'}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowPlayerPortraitBoard((v) => !v)}
+                className="t-btn-secondary hidden md:flex lg:hidden items-center gap-1.5 px-2.5 py-2 text-xs"
               >
-                {n}
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
+                <Grid3X3 size={14} />
+                {showPlayerPortraitBoard ? 'Nascondi tabellone' : 'Mostra tabellone'}
+              </button>
+              <button onClick={() => setMenuOpen(true)} className="t-btn-secondary p-2" aria-label="Menu">
+                <Menu size={18} />
+              </button>
+            </div>
+          </header>
+
+          {/* Ultimi N numeri compatti (mobile & iPad portrait; su iPad landscape sta nella colonna destra) */}
+          {state && lastNumbersCount > 0 && (
+            <div className="t-card flex lg:hidden items-center justify-between px-4 py-2.5">
+              <span className="text-xs font-bold uppercase opacity-70">Ultimi {lastNumbersCount} usciti</span>
+              <div className="flex gap-1.5">
+                {lastDrawnDisplay.length === 0 && <span className="text-xs opacity-50">—</span>}
+                {lastDrawnDisplay.map((n, i) => (
+                  <span
+                    key={`${n}-${i}`}
+                    className="t-display flex h-9 w-9 items-center justify-center rounded-full text-base font-bold"
+                    style={{
+                      backgroundColor: i === 0 ? 'var(--accent)' : 'var(--surface-alt)',
+                      color: i === 0 ? 'var(--accent-text)' : 'var(--text)',
+                      border: '1.5px solid var(--border)',
+                    }}
+                  >
+                    {n}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Tabellone collassabile su iPad verticale */}
+          {state && showPlayerPortraitBoard && (
+            <div className="t-card hidden md:block lg:hidden p-3">
+              <Board drawnNumbers={state.drawnNumbers} />
+            </div>
+          )}
 
       {/* Call to action se non ci sono ancora nomi */}
       {players.length === 0 ? (
@@ -1291,18 +1410,38 @@ export default function App() {
                       : 'Nessuna cartella ancora. Premi "+ Cartella" per aggiungerla.'}
                   </p>
                   {state && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setManualClaimPlayer(player);
-                        setManualClaimNumbers([]);
-                        setManualClaimError(null);
-                      }}
-                      className="t-btn-primary flex w-full items-center justify-center gap-2 py-2.5 text-sm"
-                      style={{ backgroundColor: 'var(--highlight)', color: 'var(--highlight-text)' }}
-                    >
-                      <Bell size={16} /> URLA {state.currentPrize}!
-                    </button>
+                    <div className="grid gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          send({
+                            type: 'CLAIM_PRIZE',
+                            playerName: player.name,
+                            cardId: `shout-${player.id}-${state.currentPrize}`,
+                            cardLabel: 'In attesa di verifica',
+                            prize: state.currentPrize,
+                            rowIndex: null,
+                            clientId,
+                          });
+                          showToast(`Hai urlato ${state.currentPrize}! Il Master è stato avvisato.`);
+                        }}
+                        className="t-btn-primary flex w-full items-center justify-center gap-2 py-2.5 text-sm"
+                        style={{ backgroundColor: 'var(--highlight)', color: 'var(--highlight-text)' }}
+                      >
+                        <Bell size={16} /> URLA {state.currentPrize}!
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setManualClaimPlayer(player);
+                          setManualClaimNumbers([]);
+                          setManualClaimError(null);
+                        }}
+                        className="t-btn-secondary flex w-full items-center justify-center gap-1.5 py-2 text-xs"
+                      >
+                        <CheckCircle2 size={14} /> Segna numeri per verificare
+                      </button>
+                    </div>
                   )}
                 </div>
               )}
@@ -1450,6 +1589,51 @@ export default function App() {
           ))}
         </>
       )}
+        </div>
+
+        {/* Colonna Destra (iPad landscape): Premio, Ultimi usciti e Tabellone sempre visibile */}
+        <aside className="hidden lg:flex lg:flex-col lg:gap-3 lg:min-h-0">
+          {state && (
+            <>
+              <div className="flex items-stretch gap-3 shrink-0">
+                <div
+                  className="t-card flex flex-col justify-center px-4 py-2.5 text-center shrink-0 min-w-[150px]"
+                  style={{ backgroundColor: 'var(--highlight)', color: 'var(--highlight-text)' }}
+                >
+                  <span className="text-[10px] font-bold uppercase tracking-widest opacity-85">In palio</span>
+                  <span className="t-display text-2xl font-bold leading-tight">{state.currentPrize}</span>
+                </div>
+
+                {lastNumbersCount > 0 && (
+                  <div className="t-card flex flex-1 items-center justify-between px-4 py-2">
+                    <span className="text-xs font-bold uppercase opacity-70">Ultimi {lastNumbersCount}</span>
+                    <div className="flex gap-1.5">
+                      {lastDrawnDisplay.length === 0 && <span className="text-xs opacity-50">—</span>}
+                      {lastDrawnDisplay.map((n, i) => (
+                        <span
+                          key={`${n}-${i}`}
+                          className="t-display flex h-10 w-10 items-center justify-center rounded-full text-lg font-bold"
+                          style={{
+                            backgroundColor: i === 0 ? 'var(--accent)' : 'var(--surface-alt)',
+                            color: i === 0 ? 'var(--accent-text)' : 'var(--text)',
+                            border: '1.5px solid var(--border)',
+                          }}
+                        >
+                          {n}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="t-card flex-1 min-h-0 p-3 overflow-hidden">
+                <Board drawnNumbers={state.drawnNumbers} fullHeight />
+              </div>
+            </>
+          )}
+        </aside>
+      </div>
 
       {/* Sidebar Menu Giocatore */}
       <Drawer open={menuOpen} onClose={() => setMenuOpen(false)} title="Menu Giocatore">

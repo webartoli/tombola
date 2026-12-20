@@ -294,6 +294,17 @@ body {
   flex-shrink: 0;
   margin-left: 12px;
   box-sizing: border-box;
+  overflow: hidden;
+}
+
+@media (min-width: 1024px) {
+  .t-player-shell {
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
 }
 
 .t-tv-prize {
