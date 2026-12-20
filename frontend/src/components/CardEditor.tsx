@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Camera, Check, Loader2, X } from 'lucide-react';
 import { createWorker } from 'tesseract.js';
+import { generateId } from '../lib/config';
 import { createEmptyGrid, validateGrid } from '../lib/tombolaLogic';
 import type { PlayerCard } from '../types';
 
@@ -74,7 +75,7 @@ export const CardEditor: React.FC<Props> = ({ defaultLabel = 'Cartella', onSave,
       return;
     }
     onSave({
-      id: crypto.randomUUID(),
+      id: generateId(),
       label: label.trim() || defaultLabel,
       grid,
     });

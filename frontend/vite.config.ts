@@ -3,6 +3,9 @@ import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
+  build: {
+    target: ['es2018', 'chrome69'],
+  },
   server: {
     proxy: {
       '/api': 'http://localhost:8787',

@@ -32,7 +32,7 @@ import { ThemeSwitcher } from './components/ThemeSwitcher';
 import { TvPairing } from './components/TvPairing';
 import { useGameSocket } from './hooks/useGameSocket';
 import { useWakeLock } from './hooks/useWakeLock';
-import { API_URL, getOrCreateClientId } from './lib/config';
+import { API_URL, generateId, getOrCreateClientId } from './lib/config';
 import { checkEligibleWin, getCardProgress, getLockedStatus, PRIZE_ORDER } from './lib/tombolaLogic';
 import type { ColorMode, LockMode, PlayerCard, PlayerProfile, PrizeType, ThemeId } from './types';
 
@@ -252,7 +252,7 @@ export default function App() {
   const addPlayer = () => {
     const name = newPlayerName.trim();
     if (!name) return;
-    setPlayers((prev) => [...prev, { id: crypto.randomUUID(), name, cards: [] }]);
+    setPlayers((prev) => [...prev, { id: generateId(), name, cards: [] }]);
     setNewPlayerName('');
     setShowAddPlayerInput(false);
   };
