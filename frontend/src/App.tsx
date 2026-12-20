@@ -15,6 +15,7 @@ import {
   Menu,
   Pencil,
   Plus,
+  QrCode,
   RotateCcw,
   Trash2,
   Trophy,
@@ -24,6 +25,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
 import { Board } from './components/Board';
 import { CardEditor } from './components/CardEditor';
 import { Drawer } from './components/Drawer';
@@ -124,6 +126,7 @@ export default function App() {
   const [manualClaimPlayer, setManualClaimPlayer] = useState<PlayerProfile | null>(null);
   const [manualClaimNumbers, setManualClaimNumbers] = useState<number[]>([]);
   const [manualClaimError, setManualClaimError] = useState<string | null>(null);
+  const [showJoinQr, setShowJoinQr] = useState<boolean>(false);
   const [selectedClaims, setSelectedClaims] = useState<string[]>([]);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -206,6 +209,39 @@ export default function App() {
     window.history.replaceState({}, '', '/');
     setScreen('home');
   };
+
+  // Gestione accesso diretto giocatore via QR (?join=NomePartita)
+  useEffect(() => {
+    let joinRoom: string | null = null;
+    try {
+      joinRoom = new URLSearchParams(window.location.search).get('join');
+    } catch {
+      return;
+    }
+    if (!joinRoom) return;
+    const trimmed = joinRoom.trim();
+    if (!trimmed) return;
+    fetch(`${API_URL}/api/rooms/${encodeURIComponent(trimmed)}/exists`)
+      .then((res) => res.json())
+      .then((data) => {
+        window.history.replaceState({}, '', '/');
+        if (data.exists) {
+          const resolved = data.roomName || trimmed;
+          setRoomName(resolved);
+          localStorage.setItem('tombola_last_room', resolved);
+          setScreen('player');
+          showToast(`Entrato in “${resolved}”!`);
+        } else {
+          setFormError('Partita del QR Code non trovata.');
+          setScreen('player-join');
+        }
+      })
+      .catch(() => {
+        window.history.replaceState({}, '', '/');
+        setFormError('Errore di connessione.');
+        setScreen('player-join');
+      });
+  }, []);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -591,38 +627,33 @@ export default function App() {
       );
     }
     return (
-      <div className="flex h-screen w-screen overflow-hidden p-3 gap-3">
+      <div className="t-tv-shell">
         {/* Tabellone principale a tutta altezza */}
         <div className="t-card flex-1 p-3 h-full overflow-hidden">
           <Board drawnNumbers={state.drawnNumbers} fullHeight />
         </div>
 
         {/* Sidecar destra */}
-        <aside className="t-card flex w-72 shrink-0 flex-col justify-between p-5">
+        <aside className="t-card t-tv-sidebar flex flex-col justify-between p-5">
           <div className="space-y-4">
             <div>
               <p className="text-[11px] font-bold uppercase tracking-widest opacity-60">Partita</p>
               <h1 className="t-display truncate text-2xl font-bold">{state.roomName}</h1>
             </div>
 
-            <div className="rounded-xl p-4 text-center" style={{ backgroundColor: 'var(--highlight)', color: 'var(--highlight-text)' }}>
+            <div className="t-tv-prize">
               <p className="text-[11px] font-bold uppercase tracking-wider opacity-85">In palio</p>
               <p className="t-display text-3xl font-bold">{state.currentPrize}</p>
             </div>
 
             <div className="space-y-2">
               <p className="text-[11px] font-bold uppercase tracking-widest opacity-60">Ultimi 3 usciti</p>
-              <div className="flex justify-center gap-2">
+              <div className="flex justify-center">
                 {lastThreeTv.length === 0 && <span className="opacity-40 text-sm">—</span>}
                 {lastThreeTv.map((n, i) => (
                   <div
                     key={`${n}-${i}`}
-                    className="t-display flex h-16 w-16 items-center justify-center rounded-full text-3xl font-bold shadow"
-                    style={{
-                      backgroundColor: i === 0 ? 'var(--accent)' : 'var(--surface-alt)',
-                      color: i === 0 ? 'var(--accent-text)' : 'var(--text)',
-                      border: '2px solid var(--border)',
-                    }}
+                    className={`t-display t-tv-ball ${i === 0 ? 't-tv-ball-latest' : ''} flex h-16 w-16 items-center justify-center rounded-full text-3xl font-bold shadow`}
                   >
                     {n}
                   </div>
@@ -636,10 +667,9 @@ export default function App() {
                 {state.winners.map((rec, idx) => (
                   <div
                     key={`${rec.prize}-${idx}`}
-                    className="rounded-lg border p-2.5 text-xs space-y-1"
-                    style={{ borderColor: 'var(--highlight)', backgroundColor: 'var(--surface-alt)' }}
+                    className="t-tv-winner text-xs space-y-1"
                   >
-                    <div className="flex items-center justify-between font-bold" style={{ color: 'var(--highlight)' }}>
+                    <div className="t-tv-winner-title flex items-center justify-between font-bold">
                       <span className="flex items-center gap-1"><Trophy size={12} /> {rec.prize}</span>
                       {rec.drawnCount !== undefined && (
                         <span className="text-[10px] opacity-75">al {rec.drawnCount}° num.</span>
@@ -651,12 +681,11 @@ export default function App() {
                       </p>
                     )}
                     {rec.numbers && rec.numbers.length > 0 && (
-                      <div className="flex flex-wrap gap-1 pt-0.5">
+                      <div className="flex flex-wrap pt-0.5">
                         {rec.numbers.map((num) => (
                           <span
                             key={num}
-                            className="t-display inline-flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold"
-                            style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
+                            className="t-display t-tv-winner-badge inline-flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold"
                           >
                             {num}
                           </span>
@@ -669,7 +698,7 @@ export default function App() {
             )}
           </div>
 
-          <div className="space-y-2 pt-4 border-t" style={{ borderColor: 'var(--border)' }}>
+          <div className="t-tv-divider space-y-2 pt-4">
             <div className="flex items-center justify-between text-[11px] opacity-65">
               <span>{connected ? '● Live' : '○ Riconnessione'}</span>
               <span>{wakeLockActive ? 'Always-On' : ''}</span>
@@ -692,7 +721,7 @@ export default function App() {
   // ==================== 4. MASTER VIEW (VIEWPORT FIT) ====================
   if (screen === 'master') {
     return (
-      <div className="mx-auto flex h-screen max-w-lg flex-col overflow-hidden p-3 gap-2.5">
+      <div className="t-screen-full mx-auto flex max-w-lg flex-col overflow-hidden p-3 gap-2">
         {/* Header compatto con Burger Button */}
         <header className="t-card flex items-center justify-between px-3 py-2 shrink-0">
           <div className="min-w-0">
@@ -756,6 +785,32 @@ export default function App() {
             >
               <ChevronRight size={24} />
             </button>
+          </div>
+        )}
+
+        {/* Feedback ultimi 3 numeri estratti (compatto) */}
+        {state && masterToken && (
+          <div className="t-card flex shrink-0 items-center justify-between px-3 py-1.5">
+            <span className="text-[10px] font-bold uppercase tracking-wider opacity-65">Ultimi 3</span>
+            <div className="flex items-center gap-1.5">
+              {lastThreeTv.length === 0 ? (
+                <span className="text-xs opacity-40">—</span>
+              ) : (
+                lastThreeTv.map((n, i) => (
+                  <span
+                    key={`${n}-${i}`}
+                    className="t-display flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold"
+                    style={{
+                      backgroundColor: i === 0 ? 'var(--accent)' : 'var(--surface-alt)',
+                      color: i === 0 ? 'var(--accent-text)' : 'var(--text)',
+                      border: '1px solid var(--border)',
+                    }}
+                  >
+                    {n}
+                  </span>
+                ))
+              )}
+            </div>
           </div>
         )}
 
@@ -942,6 +997,26 @@ export default function App() {
 
           {state && masterToken && (
             <div className="space-y-2 border-b pb-4" style={{ borderColor: 'var(--border)' }}>
+              <span className="text-xs font-bold uppercase tracking-wider opacity-70">Accesso giocatori</span>
+              <button
+                onClick={() => {
+                  setShowJoinQr((v) => !v);
+                  setMenuOpen(false);
+                }}
+                className="t-btn-secondary flex w-full items-center justify-between px-3 py-2.5 text-xs"
+              >
+                <span className="flex items-center gap-2">
+                  <QrCode size={15} /> Mostra QR Code partita
+                </span>
+                <span className="font-bold" style={{ color: showJoinQr ? 'var(--highlight)' : 'var(--text-muted)' }}>
+                  {showJoinQr ? 'ON' : 'OFF'}
+                </span>
+              </button>
+            </div>
+          )}
+
+          {state && masterToken && (
+            <div className="space-y-2 border-b pb-4" style={{ borderColor: 'var(--border)' }}>
               <span className="text-xs font-bold uppercase tracking-wider opacity-70">Blocco (Ambo → Cinquina)</span>
               <div className="grid grid-cols-2 gap-2">
                 {(['RIGHE', 'SCHEDA'] as LockMode[]).map((m) => (
@@ -992,6 +1067,29 @@ export default function App() {
             <Home size={16} /> Torna alla Home
           </button>
         </Drawer>
+
+        {/* Popup QR Code accesso diretto giocatori */}
+        {showJoinQr && state && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+            <div className="t-card flex w-full max-w-xs flex-col items-center gap-3 p-5 text-center">
+              <div className="flex w-full items-center justify-between">
+                <h3 className="t-display text-lg font-bold">Invita giocatori</h3>
+                <button onClick={() => setShowJoinQr(false)} className="t-btn-secondary p-1.5" aria-label="Chiudi QR">
+                  <X size={16} />
+                </button>
+              </div>
+              <div className="rounded-xl bg-white p-3 shadow-inner">
+                <QRCodeSVG
+                  value={`${window.location.origin}/?join=${encodeURIComponent(state.roomName)}`}
+                  size={200}
+                />
+              </div>
+              <p className="text-xs opacity-75">
+                Inquadra per entrare subito in <strong>{state.roomName}</strong> come giocatore.
+              </p>
+            </div>
+          </div>
+        )}
 
         {/* Popup Rettifica Numero */}
         {showRectifyModal && state && masterToken && (
