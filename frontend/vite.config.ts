@@ -1,11 +1,9 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import legacy from '@vitejs/plugin-legacy';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
-  build: {
-    target: ['es2018', 'chrome69'],
-  },
   server: {
     proxy: {
       '/api': 'http://localhost:8787',
@@ -18,6 +16,9 @@ export default defineConfig({
   },
   plugins: [
     react(),
+    legacy({
+      targets: ['chrome >= 47', 'safari >= 11'],
+    }),
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: [
