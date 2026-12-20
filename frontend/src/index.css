@@ -362,6 +362,123 @@ body {
   border-top: 1px solid var(--border);
 }
 
+.t-tv-latest-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 112px;
+  border: 2px solid var(--accent);
+  border-radius: 16px;
+  background: var(--surface-alt);
+}
+
+.t-tv-latest-number {
+  margin-top: 2px;
+  color: var(--accent);
+  font-size: 76px;
+  line-height: 0.95;
+  animation: t-tv-number-pop 0.45s cubic-bezier(.2,.8,.2,1);
+}
+
+.t-tv-join-qr {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 6px;
+  background: var(--surface-alt);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.t-tv-join-qr span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.t-tv-celebration {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  background: rgba(0, 0, 0, 0.38);
+  backdrop-filter: blur(3px);
+  animation: t-tv-celebration-in 0.35s ease-out;
+}
+
+.t-tv-celebration-card {
+  min-width: 520px;
+  max-width: 70vw;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 28px 44px;
+  border: 3px solid var(--highlight);
+  border-radius: 24px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.45);
+  text-align: center;
+}
+
+.t-tv-celebration-prize {
+  font-family: var(--font-display);
+  color: var(--accent);
+  font-size: 68px;
+  line-height: 1;
+}
+
+.t-tv-celebration-numbers {
+  margin-top: 4px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-text);
+  padding: 8px 18px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+@keyframes t-tv-celebration-in {
+  from { opacity: 0; transform: scale(1.04); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes t-tv-number-pop {
+  from { transform: scale(0.82); opacity: 0.5; }
+  to { transform: scale(1); opacity: 1; }
+}
+
+.t-card-near-tombola {
+  border-width: 3px;
+  box-shadow: 0 0 0 2px rgba(185, 56, 44, 0.18);
+}
+
+.t-card-near-tombola::before {
+  content: '';
+  display: block;
+  height: 3px;
+  background: var(--accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .t-tv-latest-number,
+  .t-tv-celebration {
+    animation: none;
+  }
+  .t-card-near-tombola,
+  .t-tv-celebration-card {
+    transition: none;
+  }
+}
+
 [data-theme="nonna"][data-mode="dark"] .t-tv-prize {
   background-color: #d4a359;
   color: #16211b;

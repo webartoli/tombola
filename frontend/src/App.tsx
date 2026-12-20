@@ -32,9 +32,12 @@ import { Drawer } from './components/Drawer';
 import { NumberKeypad } from './components/NumberKeypad';
 import { ThemeSwitcher } from './components/ThemeSwitcher';
 import { TvPairing } from './components/TvPairing';
+import { TvView } from './components/TvView';
 import { useGameSocket } from './hooks/useGameSocket';
 import { useWakeLock } from './hooks/useWakeLock';
 import { API_URL, generateId, getOrCreateClientId } from './lib/config';
+import { getHapticsEnabled, setHapticsEnabled, vibrate } from './lib/haptics';
+import { getSoundEnabled, playDrawSound, setSoundEnabled } from './lib/audio';
 import { checkEligibleWin, getCardProgress, getLockedStatus, PRIZE_ORDER } from './lib/tombolaLogic';
 import type { ColorMode, LockMode, PlayerCard, PlayerProfile, PrizeType, ThemeId } from './types';
 
@@ -45,6 +48,7 @@ const THEME_KEY = 'tombola_theme_v2';
 const MODE_KEY = 'tombola_mode_v2';
 const LAST_COUNT_KEY = 'tombola_last_count_v4';
 const AUTO_COLLAPSE_KEY = 'tombola_auto_collapse_v4';
+const ONBOARDING_KEY = 'tombola_onboarding_v1';
 
 export default function App() {
   const [pairTvSession, setPairTvSession] = useState<string | null>(() => {
@@ -127,12 +131,19 @@ export default function App() {
   const [manualClaimNumbers, setManualClaimNumbers] = useState<number[]>([]);
   const [manualClaimError, setManualClaimError] = useState<string | null>(null);
   const [showJoinQr, setShowJoinQr] = useState<boolean>(false);
+  const [hapticsEnabled, setHapticsEnabledState] = useState<boolean>(getHapticsEnabled);
+  const [soundEnabled, setSoundEnabledState] = useState<boolean>(getSoundEnabled);
+  const [onboardingStep, setOnboardingStep] = useState<number | null>(() =>
+    localStorage.getItem(ONBOARDING_KEY) ? null : 0
+  );
   const [showMasterPortraitBoard, setShowMasterPortraitBoard] = useState<boolean>(false);
   const [showPlayerPortraitBoard, setShowPlayerPortraitBoard] = useState<boolean>(false);
   const [selectedClaims, setSelectedClaims] = useState<string[]>([]);
   const [toast, setToast] = useState<string | null>(null);
   const lastPrizeRef = useRef<PrizeType | null>(null);
   const lastWinnersCountRef = useRef<number>(0);
+  const lastClaimsCountRef = useRef<number>(0);
+  const nearWinRef = useRef<string>('');
 
   const { state, connected, send } = useGameSocket(roomName);
   const wakeLockActive = useWakeLock(Boolean(roomName || screen === 'tv'));
@@ -153,6 +164,57 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem(AUTO_COLLAPSE_KEY, String(autoCollapseCards));
   }, [autoCollapseCards]);
+
+  useEffect(() => {
+    setHapticsEnabled(hapticsEnabled);
+  }, [hapticsEnabled]);
+
+  useEffect(() => {
+    setSoundEnabled(soundEnabled);
+  }, [soundEnabled]);
+
+  useEffect(() => {
+    if (!state) return;
+    const previousCount = lastClaimsCountRef.current;
+    if (screen === 'master' && state.claims.length > previousCount) {
+      vibrate([90, 50, 90]);
+    }
+    lastClaimsCountRef.current = state.claims.length;
+  }, [state?.claims.length, screen, hapticsEnabled]);
+
+  useEffect(() => {
+    if (!state || screen !== 'player') return;
+    const drawn = new Set(state.drawnNumbers);
+    let nearWinKey = '';
+
+    for (const player of players) {
+      for (const card of player.cards) {
+        if (state.currentPrize === 'TOMBOLA') {
+          const hits = card.grid.flat().filter((number) => number !== null && drawn.has(number)).length;
+          if (hits === 13) nearWinKey = `tombola-${card.id}-${hits}`;
+        } else {
+          const required = PRIZE_ORDER.includes(state.currentPrize)
+            ? ({ AMBO: 2, TERNO: 3, QUATERNA: 4, CINQUINA: 5 } as Record<string, number>)[state.currentPrize]
+            : 0;
+          for (let rowIndex = 0; rowIndex < card.grid.length; rowIndex++) {
+            const hits = card.grid[rowIndex].filter((number) => number !== null && drawn.has(number)).length;
+            if (required > 0 && hits === required - 1) {
+              nearWinKey = `row-${card.id}-${rowIndex}-${required}-${hits}`;
+              break;
+            }
+          }
+        }
+        if (nearWinKey) break;
+      }
+      if (nearWinKey) break;
+    }
+
+    if (nearWinKey && nearWinKey !== nearWinRef.current) {
+      vibrate([60, 40, 60]);
+      showToast(state.currentPrize === 'TOMBOLA' ? 'Tombola vicina: mancano 2 caselle!' : 'Sei a un numero dalla vincita!');
+    }
+    nearWinRef.current = nearWinKey;
+  }, [state?.drawnNumbers.length, state?.currentPrize, screen, players, hapticsEnabled]);
 
   // Auto-disabilita modifiche giocatore all'arrivo del primo numero dal Master
   useEffect(() => {
@@ -511,7 +573,17 @@ export default function App() {
 
   // ==================== 1. HOME (4 PULSANTI) ====================
   if (screen === 'home') {
+    const onboarding = [
+      { icon: <Plus size={22} />, title: 'Scegli il tuo ruolo', text: 'Master per estrarre, Giocatore per usare le cartelle, TV per lo schermo grande.' },
+      { icon: <Bell size={22} />, title: 'Urla solo quando vinci', text: 'Il giocatore invia la richiesta al Master, che verifica e assegna il premio.' },
+      { icon: <Tv size={22} />, title: 'Collega tutto', text: 'Usa i QR per invitare i giocatori o collegare la TV senza interrompere la partita.' },
+    ];
+    const finishOnboarding = () => {
+      localStorage.setItem(ONBOARDING_KEY, 'done');
+      setOnboardingStep(null);
+    };
     return (
+      <>
       <div className="mx-auto flex min-h-full max-w-md flex-col justify-center gap-5 p-6">
         <div className="text-center space-y-1">
           <h1 className="t-display text-4xl font-bold">Tombola Online</h1>
@@ -572,6 +644,53 @@ export default function App() {
           </button>
         </div>
       </div>
+      {onboardingStep !== null && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/55 p-4">
+          <div className="t-card w-full max-w-sm space-y-4 p-5">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-bold uppercase tracking-widest opacity-60">
+                Guida rapida {onboardingStep + 1}/{onboarding.length}
+              </span>
+              <button onClick={finishOnboarding} className="text-xs font-bold opacity-65 hover:opacity-100">
+                Salta
+              </button>
+            </div>
+            <div className="flex items-start gap-3">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl" style={{ backgroundColor: 'var(--highlight)', color: 'var(--highlight-text)' }}>
+                {onboarding[onboardingStep].icon}
+              </div>
+              <div>
+                <h2 className="t-display text-lg font-bold">{onboarding[onboardingStep].title}</h2>
+                <p className="mt-1 text-sm opacity-75">{onboarding[onboardingStep].text}</p>
+              </div>
+            </div>
+            <div className="flex items-center justify-between">
+              <div className="flex gap-1">
+                {onboarding.map((_, index) => (
+                  <span
+                    key={index}
+                    className="h-1.5 rounded-full"
+                    style={{
+                      width: index === onboardingStep ? 18 : 6,
+                      backgroundColor: index === onboardingStep ? 'var(--highlight)' : 'var(--border)',
+                    }}
+                  />
+                ))}
+              </div>
+              <button
+                onClick={() => {
+                  if (onboardingStep === onboarding.length - 1) finishOnboarding();
+                  else setOnboardingStep((step) => (step === null ? 0 : step + 1));
+                }}
+                className="t-btn-primary px-4 py-2 text-xs"
+              >
+                {onboardingStep === onboarding.length - 1 ? 'Inizia' : 'Avanti'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      </>
     );
   }
 
@@ -663,94 +782,16 @@ export default function App() {
       );
     }
     return (
-      <div className="t-tv-shell">
-        {/* Tabellone principale a tutta altezza */}
-        <div className="t-card flex-1 p-3 h-full overflow-hidden">
-          <Board drawnNumbers={state.drawnNumbers} fullHeight />
-        </div>
-
-        {/* Sidecar destra (nessuna scrollbar) */}
-        <aside className="t-card t-tv-sidebar flex flex-col justify-between p-4">
-          <div className="space-y-3 min-h-0">
-            <div>
-              <p className="text-[11px] font-bold uppercase tracking-widest opacity-60">Partita</p>
-              <h1 className="t-display truncate text-2xl font-bold">{state.roomName}</h1>
-            </div>
-
-            <div className="t-tv-prize">
-              <p className="text-[11px] font-bold uppercase tracking-wider opacity-85">In palio</p>
-              <p className="t-display text-3xl font-bold">{state.currentPrize}</p>
-            </div>
-
-            <div className="space-y-1.5">
-              <p className="text-[11px] font-bold uppercase tracking-widest opacity-60">Ultimi 3 usciti</p>
-              <div className="flex justify-center">
-                {lastThreeTv.length === 0 && <span className="opacity-40 text-sm">—</span>}
-                {lastThreeTv.map((n, i) => (
-                  <div
-                    key={`${n}-${i}`}
-                    className={`t-display t-tv-ball ${i === 0 ? 't-tv-ball-latest' : ''} flex h-14 w-14 items-center justify-center rounded-full text-2xl font-bold shadow`}
-                  >
-                    {n}
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {state.winners.length > 0 && (
-              <div className="space-y-1.5">
-                <p className="text-[11px] font-bold uppercase tracking-widest opacity-60">Albo vincite</p>
-                {state.winners.map((rec, idx) => (
-                  <div
-                    key={`${rec.prize}-${idx}`}
-                    className="t-tv-winner text-xs space-y-0.5"
-                  >
-                    <div className="t-tv-winner-title flex items-center justify-between font-bold">
-                      <span className="flex items-center gap-1"><Trophy size={12} /> {rec.prize}</span>
-                      {rec.drawnCount !== undefined && (
-                        <span className="text-[10px] opacity-75">al {rec.drawnCount}° num.</span>
-                      )}
-                    </div>
-                    {rec.winners.length > 0 && (
-                      <p className="font-semibold">
-                        {rec.winners.map((w) => (w.cardLabel && w.cardLabel !== 'Verifica' ? `${w.playerName} (${w.cardLabel})` : w.playerName)).join(', ')}
-                      </p>
-                    )}
-                    {rec.numbers && rec.numbers.length > 0 && (
-                      <div className="flex flex-wrap pt-0.5">
-                        {rec.numbers.map((num) => (
-                          <span
-                            key={num}
-                            className="t-display t-tv-winner-badge inline-flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold"
-                          >
-                            {num}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="t-tv-divider space-y-2 pt-4">
-            <div className="flex items-center justify-between text-[11px] opacity-65">
-              <span>{connected ? '● Live' : '○ Riconnessione'}</span>
-              <span>{wakeLockActive ? 'Always-On' : ''}</span>
-            </div>
-            <button
-              onClick={() => {
-                localStorage.removeItem('tombola_last_room');
-                setRoomName(null);
-              }}
-              className="t-btn-secondary w-full py-2 text-xs"
-            >
-              Cambia partita
-            </button>
-          </div>
-        </aside>
-      </div>
+      <TvView
+        state={state}
+        roomName={roomName}
+        connected={connected}
+        wakeLockActive={wakeLockActive}
+        onDisconnect={() => {
+          localStorage.removeItem('tombola_last_room');
+          setRoomName(null);
+        }}
+      />
     );
   }
 
@@ -779,6 +820,19 @@ export default function App() {
               <CheckCircle2 size={14} />
               {verifyMode ? 'Esci verifica' : 'Verifica'}
             </button>
+            {state && state.drawnNumbers.length > 0 && (
+              <button
+                onClick={() => {
+                  send({ type: 'UNDO_LAST', masterToken });
+                  showToast('Ultimo numero annullato');
+                }}
+                className="t-btn-secondary flex items-center gap-1 px-2.5 py-1.5 text-xs"
+                aria-label="Annulla ultimo numero estratto"
+              >
+                <Undo2 size={14} />
+                Undo
+              </button>
+            )}
             {/* Switch Tastierino / Tabellone su mobile */}
             {!verifyMode && (
               <button
@@ -819,8 +873,10 @@ export default function App() {
                 onToggleNumber={(n) => {
                   if (state.drawnNumbers.includes(n)) {
                     send({ type: 'RECTIFY_NUMBER', oldNumber: n, newNumber: 0, masterToken });
+                    showToast(`Numero ${n} rimosso dal tabellone`);
                   } else {
                     send({ type: 'DRAW_NUMBER', number: n, masterToken });
+                    playDrawSound();
                   }
                 }}
               />
@@ -1037,7 +1093,14 @@ export default function App() {
                     <div className={masterInputMode === 'keypad' ? 'h-full' : 'hidden md:block h-full'}>
                       <NumberKeypad
                         drawnNumbers={state.drawnNumbers}
-                        onSubmitNumber={(n) => send({ type: 'DRAW_NUMBER', number: n, masterToken })}
+                        onSubmitNumber={(n) => {
+                          if (state.drawnNumbers.includes(n)) {
+                            showToast(`Il numero ${n} è già stato estratto`);
+                            return;
+                          }
+                          send({ type: 'DRAW_NUMBER', number: n, masterToken });
+                          playDrawSound();
+                        }}
                       />
                     </div>
                     {masterInputMode === 'board' && (
@@ -1051,6 +1114,7 @@ export default function App() {
                               send({ type: 'RECTIFY_NUMBER', oldNumber: n, newNumber: 0, masterToken });
                             } else {
                               send({ type: 'DRAW_NUMBER', number: n, masterToken });
+                              playDrawSound();
                             }
                           }}
                         />
@@ -1099,7 +1163,13 @@ export default function App() {
               <span className="text-xs font-bold uppercase tracking-wider opacity-70">Accesso giocatori</span>
               <button
                 onClick={() => {
-                  setShowJoinQr((v) => !v);
+                  const next = !state.tvShowJoinQr;
+                  setShowJoinQr(next);
+                  send({
+                    type: 'SET_TV_JOIN_QR',
+                    show: next,
+                    masterToken,
+                  });
                   setMenuOpen(false);
                 }}
                 className="t-btn-secondary flex w-full items-center justify-between px-3 py-2.5 text-xs"
@@ -1108,11 +1178,33 @@ export default function App() {
                   <QrCode size={15} /> Mostra QR Code partita
                 </span>
                 <span className="font-bold" style={{ color: showJoinQr ? 'var(--highlight)' : 'var(--text-muted)' }}>
-                  {showJoinQr ? 'ON' : 'OFF'}
+                  {state.tvShowJoinQr ? 'ON' : 'OFF'}
                 </span>
               </button>
             </div>
           )}
+
+          <div className="space-y-2 border-b pb-4" style={{ borderColor: 'var(--border)' }}>
+            <span className="text-xs font-bold uppercase tracking-wider opacity-70">Feedback</span>
+            <button
+              onClick={() => setHapticsEnabledState((enabled) => !enabled)}
+              className="t-btn-secondary flex w-full items-center justify-between px-3 py-2.5 text-xs"
+            >
+              <span>Vibrazione telefono</span>
+              <span className="font-bold" style={{ color: hapticsEnabled ? 'var(--highlight)' : 'var(--text-muted)' }}>
+                {hapticsEnabled ? 'ON' : 'OFF'}
+              </span>
+            </button>
+            <button
+              onClick={() => setSoundEnabledState((enabled) => !enabled)}
+              className="t-btn-secondary flex w-full items-center justify-between px-3 py-2.5 text-xs"
+            >
+              <span>Effetti sonori</span>
+              <span className="font-bold" style={{ color: soundEnabled ? 'var(--highlight)' : 'var(--text-muted)' }}>
+                {soundEnabled ? 'ON' : 'OFF'}
+              </span>
+            </button>
+          </div>
 
           {state && masterToken && (
             <div className="space-y-2 border-b pb-4" style={{ borderColor: 'var(--border)' }}>
@@ -1173,7 +1265,14 @@ export default function App() {
             <div className="t-card flex w-full max-w-xs flex-col items-center gap-3 p-5 text-center">
               <div className="flex w-full items-center justify-between">
                 <h3 className="t-display text-lg font-bold">Invita giocatori</h3>
-                <button onClick={() => setShowJoinQr(false)} className="t-btn-secondary p-1.5" aria-label="Chiudi QR">
+                <button
+                  onClick={() => {
+                    setShowJoinQr(false);
+                    send({ type: 'SET_TV_JOIN_QR', show: false, masterToken });
+                  }}
+                  className="t-btn-secondary p-1.5"
+                  aria-label="Chiudi QR"
+                >
                   <X size={16} />
                 </button>
               </div>
@@ -1423,6 +1522,7 @@ export default function App() {
                             rowIndex: null,
                             clientId,
                           });
+                          vibrate(70);
                           showToast(`Hai urlato ${state.currentPrize}! Il Master è stato avvisato.`);
                         }}
                         className="t-btn-primary flex w-full items-center justify-center gap-2 py-2.5 text-sm"
@@ -1456,13 +1556,17 @@ export default function App() {
                     : { cardLocked: false, lockedRows: new Set<number>() };
                   const win = state ? checkEligibleWin(card, state) : null;
                   const progress = state ? getCardProgress(card, state) : { maxRowHits: 0, totalHits: 0 };
+                  const tombolaAlmostComplete =
+                    Boolean(state) &&
+                    state.currentPrize === 'TOMBOLA' &&
+                    progress.totalHits === 13;
 
                   return (
                     <div
                       key={card.id}
-                      className="overflow-hidden rounded-lg border"
+                      className={`overflow-hidden rounded-lg border ${tombolaAlmostComplete ? 't-card-near-tombola' : ''}`}
                       style={{
-                        borderColor: win ? 'var(--highlight)' : 'var(--border)',
+                        borderColor: tombolaAlmostComplete ? 'var(--accent)' : win ? 'var(--highlight)' : 'var(--border)',
                         backgroundColor: 'var(--surface-alt)',
                         opacity: cardLocked ? 0.65 : 1,
                       }}
@@ -1478,6 +1582,10 @@ export default function App() {
                           {win ? (
                             <span className="rounded px-2 py-0.5 text-[10px] font-bold" style={{ backgroundColor: 'var(--highlight)', color: 'var(--highlight-text)' }}>
                               {win.prize}!
+                            </span>
+                          ) : tombolaAlmostComplete ? (
+                            <span className="rounded px-2 py-0.5 text-[10px] font-bold" style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}>
+                              TOMBOLA: mancano 2!
                             </span>
                           ) : (
                             <span className="text-[11px] opacity-65">
@@ -1535,15 +1643,26 @@ export default function App() {
                         <div className="p-2 pt-0">
                           <button
                             onClick={() =>
-                              send({
-                                type: 'CLAIM_PRIZE',
-                                playerName: player.name,
-                                cardId: card.id,
-                                cardLabel: card.label,
-                                prize: win.prize,
-                                rowIndex: win.rowIndex,
-                                clientId,
-                              })
+                              {
+                                const numbers = win.prize === 'TOMBOLA'
+                                  ? card.grid.flat().filter((number): number is number =>
+                                      number !== null && state.drawnNumbers.includes(number)
+                                    )
+                                  : card.grid[win.rowIndex ?? -1]?.filter((number): number is number =>
+                                      number !== null && state.drawnNumbers.includes(number)
+                                    ) || [];
+                                send({
+                                  type: 'CLAIM_PRIZE',
+                                  playerName: player.name,
+                                  cardId: card.id,
+                                  cardLabel: card.label,
+                                  prize: win.prize,
+                                  rowIndex: win.rowIndex,
+                                  numbers,
+                                  clientId,
+                                });
+                                vibrate(70);
+                              }
                             }
                             className="t-btn-primary flex w-full items-center justify-center gap-2 py-2 text-sm"
                             style={{ backgroundColor: 'var(--highlight)', color: 'var(--highlight-text)' }}
@@ -1643,6 +1762,28 @@ export default function App() {
         >
           <Grid3X3 size={16} /> Vedi Tabellone Completo
         </button>
+
+        <div className="space-y-2 border-t pt-4" style={{ borderColor: 'var(--border)' }}>
+          <span className="text-xs font-bold uppercase tracking-wider opacity-70">Feedback</span>
+          <button
+            onClick={() => setHapticsEnabledState((enabled) => !enabled)}
+            className="t-btn-secondary flex w-full items-center justify-between px-3 py-2.5 text-xs"
+          >
+            <span>Vibrazione telefono</span>
+            <span className="font-bold" style={{ color: hapticsEnabled ? 'var(--highlight)' : 'var(--text-muted)' }}>
+              {hapticsEnabled ? 'ON' : 'OFF'}
+            </span>
+          </button>
+          <button
+            onClick={() => setSoundEnabledState((enabled) => !enabled)}
+            className="t-btn-secondary flex w-full items-center justify-between px-3 py-2.5 text-xs"
+          >
+            <span>Effetti sonori</span>
+            <span className="font-bold" style={{ color: soundEnabled ? 'var(--highlight)' : 'var(--text-muted)' }}>
+              {soundEnabled ? 'ON' : 'OFF'}
+            </span>
+          </button>
+        </div>
 
         {/* Flag blocco modifiche */}
         <div className="space-y-2 border-t pt-4" style={{ borderColor: 'var(--border)' }}>
@@ -1813,8 +1954,10 @@ export default function App() {
                   cardLabel: `Verifica: ${sorted.join(', ')}`,
                   prize: state.currentPrize,
                   rowIndex: null,
+                  numbers: sorted,
                   clientId,
                 });
+                vibrate(70);
                 setManualClaimPlayer(null);
                 setManualClaimNumbers([]);
                 setManualClaimError(null);
