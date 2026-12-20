@@ -99,6 +99,9 @@ export default function App() {
   const [verifyMode, setVerifyMode] = useState<boolean>(false);
   const [verifyNumbers, setVerifyNumbers] = useState<number[]>([]);
   const [verifyPlayerName, setVerifyPlayerName] = useState<string>('');
+  const [manualClaimPlayer, setManualClaimPlayer] = useState<PlayerProfile | null>(null);
+  const [manualClaimNumbers, setManualClaimNumbers] = useState<number[]>([]);
+  const [manualClaimError, setManualClaimError] = useState<string | null>(null);
   const [selectedClaims, setSelectedClaims] = useState<string[]>([]);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -1060,7 +1063,27 @@ export default function App() {
               )}
 
               {player.cards.length === 0 && addingCardFor !== player.id && (
-                <p className="text-xs opacity-60">Nessuna cartella ancora. Premi "+ Cartella" per aggiungerla.</p>
+                <div className="space-y-2.5">
+                  <p className="text-xs opacity-70">
+                    {editsLocked
+                      ? 'Non hai inserito nessuna cartella. Vai nel menu in alto a destra (≡) per sbloccare le modifiche e aggiungere le tue cartelle per un’esperienza più completa.'
+                      : 'Nessuna cartella ancora. Premi "+ Cartella" per aggiungerla.'}
+                  </p>
+                  {state && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setManualClaimPlayer(player);
+                        setManualClaimNumbers([]);
+                        setManualClaimError(null);
+                      }}
+                      className="t-btn-primary flex w-full items-center justify-center gap-2 py-2.5 text-sm"
+                      style={{ backgroundColor: 'var(--highlight)', color: 'var(--highlight-text)' }}
+                    >
+                      <Bell size={16} /> URLA {state.currentPrize}!
+                    </button>
+                  )}
+                </div>
               )}
 
               {/* Cartelle impilate (Accordion) */}
@@ -1290,6 +1313,116 @@ export default function App() {
           <Home size={16} /> Torna alla Home
         </button>
       </Drawer>
+
+      {/* Modale Verifica manuale per Giocatore senza cartelle */}
+      {manualClaimPlayer && state && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3">
+          <div className="t-card flex max-h-[92vh] w-full max-w-md flex-col gap-3 p-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="t-display text-lg font-bold">Verifica {state.currentPrize}</h3>
+                <p className="text-xs opacity-70">
+                  {manualClaimPlayer.name} — {manualClaimNumbers.length}/{verifyRequiredCount} numeri
+                </p>
+              </div>
+              <button
+                onClick={() => {
+                  setManualClaimPlayer(null);
+                  setManualClaimNumbers([]);
+                  setManualClaimError(null);
+                }}
+                className="t-btn-secondary p-1.5"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 min-h-[30px]">
+              {manualClaimNumbers.length === 0 && (
+                <span className="text-[11px] opacity-60">
+                  Inserisci col tastierino i numeri della tua vincita...
+                </span>
+              )}
+              {manualClaimNumbers.map((num) => (
+                <button
+                  key={num}
+                  type="button"
+                  onClick={() => setManualClaimNumbers((prev) => prev.filter((x) => x !== num))}
+                  className="t-display flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-bold"
+                  style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
+                >
+                  {num} <X size={10} />
+                </button>
+              ))}
+              {manualClaimNumbers.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setManualClaimNumbers([]);
+                    setManualClaimError(null);
+                  }}
+                  className="ml-auto text-[11px] font-semibold opacity-60 hover:opacity-100"
+                >
+                  Svuota
+                </button>
+              )}
+            </div>
+
+            {manualClaimError && (
+              <p className="text-xs font-bold" style={{ color: 'var(--accent)' }}>
+                {manualClaimError}
+              </p>
+            )}
+
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <NumberKeypad
+                drawnNumbers={[]}
+                onSubmitNumber={(n) => {
+                  setManualClaimError(null);
+                  if (!state.drawnNumbers.includes(n)) {
+                    setManualClaimError(`Il ${n} NON è ancora uscito!`);
+                    return;
+                  }
+                  if (manualClaimNumbers.includes(n)) {
+                    setManualClaimError(`Il ${n} è già stato inserito.`);
+                    return;
+                  }
+                  if (manualClaimNumbers.length >= verifyRequiredCount) {
+                    setManualClaimError(`Hai già inserito ${verifyRequiredCount} numeri per ${state.currentPrize}.`);
+                    return;
+                  }
+                  setManualClaimNumbers((prev) => [...prev, n]);
+                }}
+              />
+            </div>
+
+            <button
+              type="button"
+              disabled={manualClaimNumbers.length !== verifyRequiredCount}
+              onClick={() => {
+                const sorted = [...manualClaimNumbers].sort((a, b) => a - b);
+                send({
+                  type: 'CLAIM_PRIZE',
+                  playerName: manualClaimPlayer.name,
+                  cardId: `manual-${manualClaimPlayer.id}-${sorted.join('-')}`,
+                  cardLabel: `Verifica: ${sorted.join(', ')}`,
+                  prize: state.currentPrize,
+                  rowIndex: null,
+                  clientId,
+                });
+                setManualClaimPlayer(null);
+                setManualClaimNumbers([]);
+                setManualClaimError(null);
+                showToast(`Richiesta ${state.currentPrize} inviata al Master!`);
+              }}
+              className="t-btn-primary flex w-full items-center justify-center gap-2 py-2.5 text-sm disabled:opacity-40"
+              style={{ backgroundColor: 'var(--highlight)', color: 'var(--highlight-text)' }}
+            >
+              <Bell size={16} /> Invia {state.currentPrize} al Master
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Modale Tabellone Completo per Giocatore */}
       {showBoardModal && state && (

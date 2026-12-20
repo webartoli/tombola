@@ -29,12 +29,9 @@ export const NumberKeypad: React.FC<Props> = ({ drawnNumbers, onSubmitNumber }) 
 
   const handleDigit = (d: string) => {
     setFeedback(null);
-    if (buffer === '' && d === '0') {
-      return; // nessun numero inizia con 0
-    }
     const next = buffer + d;
     if (next.length === 2) {
-      // Auto-salvataggio automatico alla seconda cifra!
+      // Auto-salvataggio automatico alla seconda cifra (supporta anche 01–09)!
       commitNumber(next);
     } else {
       setBuffer(next);
