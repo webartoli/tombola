@@ -3,17 +3,17 @@
 Questa guida raccoglie tutte le informazioni tecniche per sviluppatori e contributori: architettura, sviluppo locale, build, variabili d'ambiente e deploy automatico su Cloudflare.
 
 ## 1. Architettura
-Il progetto è un monorepo composto da due moduli indipendenti, pensati per girare interamente sul **piano gratuito di Cloudflare**:
+Il progetto è un monorepo composto da due cartelle, deployate come **unico Cloudflare Worker** con **Workers Static Assets** sul **piano gratuito di Cloudflare**:
 
 ```text
 tombola-pwa/
-├── worker/      # Cloudflare Worker + Durable Objects + WebSockets
-├── frontend/    # React + Vite + Tailwind CSS + vite-plugin-pwa
+├── worker/      # Cloudflare Worker + Durable Objects + WebSockets + config Wrangler
+├── frontend/    # React + Vite + Tailwind CSS + vite-plugin-pwa (servito via Static Assets)
 └── .github/     # GitHub Actions per deploy automatico
 ```
 
-- **Frontend (`frontend/`):** Single Page Application compilata in file statici e servita da **Cloudflare Pages**. Gestisce Service Worker, manifest PWA per iOS/Android, `Screen Wake Lock API` e OCR lato client tramite `tesseract.js`.
-- **Backend (`worker/`):** Ogni partita è un'istanza isolata di un **Durable Object** (`GameRoom`), identificata dal nome normalizzato della partita. Gestisce stato persistente, token segreto del Master, PIN opzionale di recupero e broadcast **WebSocket** a bassa latenza.
+- **Frontend (`frontend/`):** Single Page Application compilata in `frontend/dist/` e servita come asset statici dallo stesso Worker (`not_found_handling = "single-page-application"`). Gestisce Service Worker, manifest PWA per iOS/Android, `Screen Wake Lock API` e OCR lato client tramite `tesseract.js`.
+- **Backend (`worker/`):** Intercetta `/api/*`, `/ws/*` e `/health` (`run_worker_first`). Ogni partita è un'istanza isolata di un **Durable Object** (`GameRoom`, con storage SQLite per il piano Free), identificata dal nome normalizzato della partita. Gestisce stato persistente, token segreto del Master, PIN opzionale di recupero e broadcast **WebSocket** a bassa latenza.
 - **TV Pairing:** Ogni schermata TV apre una sessione dedicata `__tv__<sessionId>` in ascolto su WebSocket. Può essere associata sia via QR Code (`POST /api/tv/:sessionId/pair`) sia inserendo manualmente il nome della partita dalla TV stessa.
 
 ## 2. Requisiti locali
@@ -34,25 +34,29 @@ tombola-pwa/
    ```bash
    cd frontend
    npm install
-   cp .env.example .env
    npm run dev
    ```
+   Il dev server di Vite fa proxy automatico di `/api`, `/ws` e `/health` verso `http://localhost:8787`.
 
-## 4. Variabili d'ambiente (`frontend/.env`)
+## 4. Variabili d'ambiente (`frontend/.env`, opzionali)
+In produzione frontend e backend condividono la stessa origin, quindi non serve alcuna variabile. Per puntare a un backend diverso puoi impostare:
 ```env
 VITE_API_URL=http://localhost:8787
 VITE_WS_URL=ws://localhost:8787
 ```
-In produzione usa gli URL HTTPS e WSS del Worker deployato (es. `https://tombola-worker.<subdomain>.workers.dev` e `wss://tombola-worker.<subdomain>.workers.dev`).
 
-## 5. Deploy automatico con GitHub Actions
-I workflow in `.github/workflows/` effettuano il deploy ad ogni push su `main`:
-- `deploy-worker.yml`: pubblica il Worker e i Durable Objects.
-- `deploy-frontend.yml`: esegue la build Vite PWA e pubblica `dist/` su Cloudflare Pages.
+## 5. Deploy su Cloudflare
+**Manuale:**
+```bash
+cd frontend && npm run build
+cd ../worker && npx wrangler deploy
+```
 
-Secrets e Variables richiesti su GitHub (*Settings → Secrets and variables → Actions*):
+**Automatico con GitHub Actions:**
+Il workflow `.github/workflows/deploy.yml` effettua build del frontend e deploy del Worker (con Static Assets e Durable Objects) ad ogni push su `main`.
+
+Secrets richiesti su GitHub (*Settings → Secrets and variables → Actions*):
 - **Secrets:** `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`
-- **Variables:** `VITE_API_URL`, `VITE_WS_URL`, `CF_PAGES_PROJECT_NAME`
 
 ## 6. Protocollo WebSocket (`GameRoom`)
 - Client → Server:
