@@ -402,13 +402,21 @@ body {
 
 .t-tv-celebration {
   position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   inset: 0;
   z-index: 80;
+  display: -webkit-flex;
   display: flex;
+  -webkit-align-items: center;
   align-items: center;
+  -webkit-justify-content: center;
   justify-content: center;
   pointer-events: none;
   background: rgba(0, 0, 0, 0.38);
+  -webkit-backdrop-filter: blur(3px);
   backdrop-filter: blur(3px);
   animation: t-tv-celebration-in 0.35s ease-out;
 }
@@ -416,21 +424,30 @@ body {
 .t-tv-celebration-card {
   min-width: 520px;
   max-width: 70vw;
+  display: -webkit-flex;
   display: flex;
+  -webkit-flex-direction: column;
   flex-direction: column;
+  -webkit-align-items: center;
   align-items: center;
   gap: 8px;
   padding: 28px 44px;
+  border: 3px solid #2e5a44;
   border: 3px solid var(--highlight);
   border-radius: 24px;
+  background: #fffdf9;
   background: var(--surface);
+  color: #2c221e;
   color: var(--text);
   box-shadow: 0 24px 80px rgba(0, 0, 0, 0.45);
   text-align: center;
+  box-sizing: border-box;
 }
 
 .t-tv-celebration-prize {
+  font-family: 'Fraunces', Georgia, serif;
   font-family: var(--font-display);
+  color: #b9382c;
   color: var(--accent);
   font-size: 68px;
   line-height: 1;
@@ -439,7 +456,9 @@ body {
 .t-tv-celebration-numbers {
   margin-top: 4px;
   border-radius: 999px;
+  background: #b9382c;
   background: var(--accent);
+  color: #fffdf9;
   color: var(--accent-text);
   padding: 8px 18px;
   font-weight: 800;
@@ -505,6 +524,46 @@ body {
 }
 [data-theme="nonna"][data-mode="dark"] .t-tv-divider {
   border-top-color: #2f4237;
+}
+
+/* Fallback espliciti per overlay celebrativo su browser vecchi senza custom properties */
+[data-theme="nonna"][data-mode="dark"] .t-tv-celebration-card {
+  border-color: #d4a359;
+  background: #1e2c24;
+  color: #f3ece1;
+}
+[data-theme="nonna"][data-mode="dark"] .t-tv-celebration-prize {
+  color: #e05a47;
+}
+[data-theme="nonna"][data-mode="dark"] .t-tv-celebration-numbers {
+  background: #e05a47;
+  color: #fffdf9;
+}
+
+[data-theme="circolo"][data-mode="dark"] .t-tv-celebration-card {
+  border-color: #ef476f;
+  background: #1a1a1a;
+  color: #fafafa;
+}
+[data-theme="circolo"][data-mode="dark"] .t-tv-celebration-prize {
+  color: #ffd166;
+}
+[data-theme="circolo"][data-mode="dark"] .t-tv-celebration-numbers {
+  background: #ffd166;
+  color: #0f0f0f;
+}
+
+[data-theme="minimal"][data-mode="dark"] .t-tv-celebration-card {
+  border-color: #e88d53;
+  background: #1c1e22;
+  color: #e8e8e8;
+}
+[data-theme="minimal"][data-mode="dark"] .t-tv-celebration-prize {
+  color: #6b9ac4;
+}
+[data-theme="minimal"][data-mode="dark"] .t-tv-celebration-numbers {
+  background: #6b9ac4;
+  color: #121316;
 }
 
 @supports (display: grid) {
