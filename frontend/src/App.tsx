@@ -36,7 +36,7 @@ import { API_URL, generateId, getOrCreateClientId } from './lib/config';
 import { checkEligibleWin, getCardProgress, getLockedStatus, PRIZE_ORDER } from './lib/tombolaLogic';
 import type { ColorMode, LockMode, PlayerCard, PlayerProfile, PrizeType, ThemeId } from './types';
 
-type Screen = 'home' | 'master-new' | 'master-recover' | 'player-join' | 'master' | 'player' | 'tv';
+type Screen = 'home' | 'master-new' | 'master-recover' | 'player-join' | 'master' | 'player' | 'tv' | 'tv-pair';
 
 const PLAYERS_KEY = 'tombola_players_v2';
 const THEME_KEY = 'tombola_theme_v2';
@@ -45,7 +45,29 @@ const LAST_COUNT_KEY = 'tombola_last_count_v4';
 const AUTO_COLLAPSE_KEY = 'tombola_auto_collapse_v4';
 
 export default function App() {
-  const [screen, setScreen] = useState<Screen>('home');
+  const [pairTvSession, setPairTvSession] = useState<string | null>(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('pairTv');
+    } catch {
+      return null;
+    }
+  });
+  const [pairTvRoom, setPairTvRoom] = useState<string>(() => {
+    try {
+      return localStorage.getItem('tombola_last_room') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [pairTvStatus, setPairTvStatus] = useState<'idle' | 'loading' | 'success'>('idle');
+  const [pairTvError, setPairTvError] = useState<string | null>(null);
+  const [screen, setScreen] = useState<Screen>(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('pairTv') ? 'tv-pair' : 'home';
+    } catch {
+      return 'home';
+    }
+  });
   const [roomName, setRoomName] = useState<string | null>(() => localStorage.getItem('tombola_last_room'));
   const [masterToken, setMasterToken] = useState<string | null>(() => localStorage.getItem('tombola_master_token'));
   const [clientId] = useState(getOrCreateClientId);
@@ -141,24 +163,49 @@ export default function App() {
     document.documentElement.setAttribute('data-mode', activeColorMode);
   }, [activeTheme, activeColorMode]);
 
-  // Gestione scansione QR dalla TV (?pairTv=...)
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const pairSession = params.get('pairTv');
-    if (pairSession && roomName) {
-      fetch(`${API_URL}/api/tv/${pairSession}/pair`, {
+  const handlePairTvSubmit = async () => {
+    const name = pairTvRoom.trim();
+    if (!pairTvSession || !name) {
+      setPairTvError('Inserisci il nome della partita.');
+      return;
+    }
+    setPairTvError(null);
+    setPairTvStatus('loading');
+    try {
+      const existsRes = await fetch(`${API_URL}/api/rooms/${encodeURIComponent(name)}/exists`);
+      const existsData = await existsRes.json();
+      if (!existsData.exists) {
+        setPairTvStatus('idle');
+        setPairTvError('Nessuna partita trovata con questo nome.');
+        return;
+      }
+      const resolvedName = existsData.roomName || name;
+      const pairRes = await fetch(`${API_URL}/api/tv/${encodeURIComponent(pairTvSession)}/pair`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ roomName }),
-      })
-        .then(() => {
-          setToast('TV associata alla partita!');
-          window.history.replaceState({}, '', '/');
-          setTimeout(() => setToast(null), 3500);
-        })
-        .catch(() => {});
+        body: JSON.stringify({ roomName: resolvedName }),
+      });
+      if (!pairRes.ok) {
+        setPairTvStatus('idle');
+        setPairTvError('Errore durante il collegamento alla TV.');
+        return;
+      }
+      setPairTvRoom(resolvedName);
+      setPairTvStatus('success');
+      window.history.replaceState({}, '', '/');
+    } catch {
+      setPairTvStatus('idle');
+      setPairTvError('Errore di connessione.');
     }
-  }, [roomName]);
+  };
+
+  const exitPairTv = () => {
+    setPairTvSession(null);
+    setPairTvStatus('idle');
+    setPairTvError(null);
+    window.history.replaceState({}, '', '/');
+    setScreen('home');
+  };
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -313,6 +360,82 @@ export default function App() {
       return autoCollapseCards ? [cardId] : [...prev, cardId];
     });
   };
+
+  // ==================== 0. ASSOCIAZIONE TV VIA QR (?pairTv=...) ====================
+  if (screen === 'tv-pair') {
+    return (
+      <div className="mx-auto flex min-h-full max-w-md flex-col justify-center gap-5 p-6">
+        <div className="t-card space-y-4 p-6">
+          <div className="flex items-center gap-3">
+            <div
+              className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl"
+              style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
+            >
+              <Tv size={24} />
+            </div>
+            <div>
+              <h2 className="t-display text-2xl font-bold">Collega TV</h2>
+              <p className="text-xs opacity-70">Associa la schermata della TV a una partita</p>
+            </div>
+          </div>
+
+          {pairTvStatus === 'success' ? (
+            <div className="space-y-4">
+              <div
+                className="flex items-center gap-2 rounded-lg border p-3 text-sm font-semibold"
+                style={{ borderColor: 'var(--highlight)', color: 'var(--highlight)' }}
+              >
+                <CheckCircle2 size={18} className="shrink-0" />
+                <span>TV collegata alla partita “{pairTvRoom}”!</span>
+              </div>
+              <button onClick={exitPairTv} className="t-btn-primary w-full py-3 text-sm">
+                Torna alla Home
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <p className="text-sm opacity-80">
+                Conferma o scrivi il nome della partita da mostrare sulla TV.
+              </p>
+              <input
+                type="text"
+                value={pairTvRoom}
+                onChange={(e) => {
+                  setPairTvRoom(e.target.value);
+                  setPairTvError(null);
+                }}
+                placeholder="Nome della partita (es. Natale2026)"
+                className="w-full rounded border px-3 py-2.5 text-sm"
+                style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface-alt)', color: 'var(--text)' }}
+                onKeyDown={(e) => e.key === 'Enter' && handlePairTvSubmit()}
+              />
+              {pairTvError && (
+                <p className="text-xs font-bold" style={{ color: 'var(--accent)' }}>
+                  {pairTvError}
+                </p>
+              )}
+              <button
+                type="button"
+                disabled={pairTvStatus === 'loading'}
+                onClick={handlePairTvSubmit}
+                className="t-btn-primary flex w-full items-center justify-center gap-2 py-3 text-sm disabled:opacity-50"
+              >
+                <Tv size={16} />
+                {pairTvStatus === 'loading' ? 'Collegamento...' : 'Collega questa TV'}
+              </button>
+              <button
+                type="button"
+                onClick={exitPairTv}
+                className="t-btn-secondary w-full py-2.5 text-xs"
+              >
+                Annulla
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   // ==================== 1. HOME (4 PULSANTI) ====================
   if (screen === 'home') {
